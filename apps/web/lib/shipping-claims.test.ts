@@ -21,8 +21,17 @@ import { join } from 'node:path';
  * The rule walks every surface instead of naming files, so a new page that
  * repeats the old limit, or states a flat rate as the whole truth, goes red
  * without anyone remembering this list. Pickup points (engine #783) are not
- * charged on engine main, so no zone mention may describe pickup rates until
- * they are. The changelog is history and keeps what each release said.
+ * charged on engine main, so no shipping paragraph may describe pickup rates
+ * until they are. The changelog is history and keeps what each release said.
+ *
+ * Every check reads the paragraph, list item or heading the match sits in,
+ * not a window of characters around it. A window crossed those boundaries, so
+ * a heading or the next bullet could supply what the sentence itself left out
+ * (app#471: in-the-box kept "or a flat rate" in its heading after its fallback
+ * sentence was dropped, and a cart bullet could say shipping "is the flat
+ * rate" because the checkout bullet below it named `shippingZones`). In code
+ * files, where a blank-line block can be a whole array, the old window still
+ * clamps the block.
  */
 const ROOT = join(__dirname, '..');
 const DIRS = ['app', 'components', 'content', 'lib'];
@@ -45,11 +54,44 @@ function surfaces(): string[] {
 
 const MENTION = /shipping[- ]zones?|shippingZones|zone\/weight|zone- and weight|zone-based|\/admin\/shipping/gi;
 /** The SHIP0-a limit, now false: checkout charges zones when the flag is on. */
-const RETIRED_LIMIT = /not charged|(?:does not|doesn't|do not|don't) (?:use|charge) (?:them|zones)|flat rate for now|no delivery-method choice/i;
+const RETIRED_LIMIT = /not charged|(?:does not|doesn't|do not|don't) (?:use|charge) (?:them|zones)|flat rate for now|no delivery-method choice/gi;
 /** Every zone mention names what an order pays without one. */
 const FALLBACK = /flat rate/i;
 /** A sentence that gives the flat rate as what shipping IS, or what checkout charges. */
 const FLAT_CLAIM = /\b(?:is|charges|pays) (?:a |the |the shop's |the cart's )?flat(?:[- ]rate\b| shipping)/gi;
+/** A paragraph about shipping at all: no such paragraph may describe pickup rates. */
+const SHIPPING_TOPIC = new RegExp(`${MENTION.source}|shipping|delivery|flat rate`, 'i');
+
+/** Blank lines, or a line break before a list item or a heading, end a block. */
+const BOUNDARY = /\n(?:[ \t]*\n)+|\n(?=[ \t]*(?:[-*+]|\d+\.)[ \t]|#{1,6}[ \t])/g;
+const PROSE = /\.mdx?$/;
+
+type Block = { start: number; text: string };
+
+/** The paragraphs, list items and headings of a file, with their offsets. */
+function blocks(src: string): Block[] {
+  const out: Block[] = [];
+  let start = 0;
+  for (const b of src.matchAll(BOUNDARY)) {
+    out.push({ start, text: src.slice(start, b.index) });
+    start = b.index! + b[0].length;
+  }
+  out.push({ start, text: src.slice(start) });
+  return out;
+}
+
+/** Each match of `re`, with the text its check reads: the block (in code, clamped to ±radius). */
+function scoped(rel: string, src: string, re: RegExp, radius: number) {
+  const found: { at: string; scope: string }[] = [];
+  for (const block of blocks(src)) {
+    for (const m of block.text.matchAll(re)) {
+      const i = m.index!;
+      const scope = PROSE.test(rel) ? block.text : block.text.slice(Math.max(0, i - radius), i + radius);
+      found.push({ at: `${rel} @${block.start + i}: "${block.text.slice(i, i + 60)}"`, scope });
+    }
+  }
+  return found;
+}
 
 describe('shipping-zone claims stay honest', () => {
   const files = surfaces();
@@ -58,33 +100,61 @@ describe('shipping-zone claims stay honest', () => {
     expect(files).toContain('content/docs/in-the-box.mdx');
     expect(files).toContain('lib/comparisons.ts');
     expect(files.some((f) => f.startsWith('app/changelog/'))).toBe(false);
-    for (const rel of ['content/docs/in-the-box.mdx', 'content/docs/why-cartwright.mdx', 'content/docs/features/customer-storefront.mdx']) {
+    for (const rel of [
+      'content/docs/in-the-box.mdx',
+      'content/docs/why-cartwright.mdx',
+      'content/docs/features/customer-storefront.mdx',
+      'content/docs/features/agentic-commerce-protocol.mdx',
+    ]) {
       expect([...readFileSync(join(ROOT, rel), 'utf8').matchAll(MENTION)].length, rel).toBeGreaterThan(0);
     }
   });
 
-  it('never says checkout ignores zones, and names the flat-rate fallback beside every zone mention', () => {
+  it('splits a file into its paragraphs, list items and headings', () => {
+    const src = '## Shipping → zones or a flat rate\n\nZones price it.\nSame paragraph.\n- **cart** — one\n  wrapped line\n- **checkout** — two\n\n\nLast.';
+    expect(blocks(src).map((b) => b.text)).toEqual([
+      '## Shipping → zones or a flat rate',
+      'Zones price it.\nSame paragraph.',
+      '- **cart** — one\n  wrapped line',
+      '- **checkout** — two',
+      'Last.',
+    ]);
+    for (const b of blocks(src)) expect(src.slice(b.start, b.start + b.text.length)).toBe(b.text);
+  });
+
+  it('never says checkout ignores zones or offers no delivery choice, on any page', () => {
     const offenders: string[] = [];
     for (const rel of files) {
       const src = readFileSync(join(ROOT, rel), 'utf8');
-      for (const m of src.matchAll(MENTION)) {
-        const window = src.slice(Math.max(0, m.index! - 300), m.index! + 300);
-        const at = `${rel} @${m.index}: "${src.slice(m.index!, m.index! + 60)}"`;
-        if (RETIRED_LIMIT.test(window)) offenders.push(`${at} — says checkout does not charge zones`);
-        if (!FALLBACK.test(window)) offenders.push(`${at} — names no flat-rate fallback`);
-        if (/pick-?up/i.test(window)) offenders.push(`${at} — describes pickup rates, which engine main does not charge`);
+      for (const { at } of scoped(rel, src, RETIRED_LIMIT, 0)) {
+        offenders.push(`${at} — says checkout does not charge zones`);
       }
     }
     expect(offenders).toEqual([]);
   });
 
-  it('never gives the flat rate as the whole truth: every such sentence names `shippingZones`', () => {
+  it('names the flat-rate fallback in the paragraph of every zone mention, and no shipping paragraph prices pickup', () => {
     const offenders: string[] = [];
     for (const rel of files) {
       const src = readFileSync(join(ROOT, rel), 'utf8');
-      for (const m of src.matchAll(FLAT_CLAIM)) {
-        const window = src.slice(Math.max(0, m.index! - 400), m.index! + 400);
-        if (!/shippingZones/.test(window)) offenders.push(`${rel} @${m.index}: "${src.slice(m.index!, m.index! + 60)}"`);
+      for (const { at, scope } of scoped(rel, src, MENTION, 300)) {
+        if (!FALLBACK.test(scope)) offenders.push(`${at} — names no flat-rate fallback in its paragraph`);
+      }
+      for (const block of blocks(src)) {
+        if (SHIPPING_TOPIC.test(block.text) && /pick-?up/i.test(block.text)) {
+          offenders.push(`${rel} @${block.start} — describes pickup rates, which engine main does not charge`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('never gives the flat rate as the whole truth: every such paragraph names `shippingZones`', () => {
+    const offenders: string[] = [];
+    for (const rel of files) {
+      const src = readFileSync(join(ROOT, rel), 'utf8');
+      for (const { at, scope } of scoped(rel, src, FLAT_CLAIM, 400)) {
+        if (!/shippingZones/.test(scope)) offenders.push(at);
       }
     }
     expect(offenders).toEqual([]);
