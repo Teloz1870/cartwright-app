@@ -25,9 +25,8 @@ describe("shopBriefSchema", () => {
   // before checking `.max()`, and kept one issue per bad field, so parsing an
   // oversized array cost memory in proportion to its length. From 4.6.6 the
   // size bound is checked first and is the only issue. This pins the
-  // dependency's behaviour on our schema, not a CLI guard: the CLI does not
-  // parse the model's brief with this schema at run time
-  // (interview.ts returns it as-is).
+  // dependency's behaviour on our schema, which interview.ts runs on every
+  // brief the model returns before the CLI uses it.
   it("rejects an oversized products array on its size alone, without parsing each element", () => {
     const flood = { ...valid, products: Array.from({ length: 20_000 }, () => ({})) };
     const result = shopBriefSchema.safeParse(flood);

@@ -146,7 +146,7 @@ import {
   databaseNote
 } from "./scaffold.js";
 import { resolveKeyMode } from "./key-step.js";
-import { runInterview } from "./interview.js";
+import { InterviewBriefError, runInterview } from "./interview.js";
 import { summarizeBuild } from "./approve.js";
 import { injectBriefFiles, injectModernWebDoc } from "./inject.js";
 import { proxyHint } from "./proxy-hint.js";
@@ -668,12 +668,18 @@ async function run(): Promise<void> {
     if (keyMode.type === "key") {
       const initialPrompt = exitOnCancel(await text({ message: "What kind of site or shop do you want to build?" }));
       
-      generatedBrief = await runInterview({
-        apiKey: keyMode.key,
-        initialPrompt,
-        askUser: async (q) => exitOnCancel(await text({ message: pc.cyan("AI:") + " " + q })),
-        logMsg: (msg) => console.log(pc.dim(msg))
-      });
+      try {
+        generatedBrief = await runInterview({
+          apiKey: keyMode.key,
+          initialPrompt,
+          askUser: async (q) => exitOnCancel(await text({ message: pc.cyan("AI:") + " " + q })),
+          logMsg: (msg) => console.log(pc.dim(msg))
+        });
+      } catch (err) {
+        if (!(err instanceof InterviewBriefError)) throw err;
+        cancel(err.message);
+        process.exit(1);
+      }
 
       console.log("\n" + summarizeBuild(generatedBrief) + "\n");
       const ok = exitOnCancel(await confirm({ message: "Does this look right? (ready to build)", initialValue: true }));
