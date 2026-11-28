@@ -522,16 +522,20 @@ describe('the WooCommerce status page matches the engine', () => {
   });
 
   it('describes the cart and checkout the storefront actually renders', () => {
-    // app/[locale]/cart/page.tsx: line items + flat shipping, no discount field or calculator;
-    // components/CheckoutForm.tsx: delivery details + discount code, no delivery-method choice.
+    // app/[locale]/cart/page.tsx: line items + one shipping line (priceCart), no discount field or calculator;
+    // components/CheckoutForm.tsx: delivery details + discount code. Engine SHIP0-b part 2a (v0.68.0,
+    // app/[locale]/checkout/page.tsx deliveryOptions ← cartShippingOptions): with shippingZones on the
+    // customer chooses among the zone's rates; with it off, or no zone, there is nothing to choose.
     const map = read('content/docs/features/customer-storefront.mdx');
     const cart = lineWith(map, '**`/[locale]/cart`**');
     const checkout = lineWith(map, '**`/[locale]/checkout`**');
     expect(cart).not.toMatch(/shipping calculator|discount[- ]code (field|input)/i);
     expect(cart).toMatch(/takes no discount code/);
-    expect(checkout).not.toMatch(/delivery selection/i);
+    expect(cart).toMatch(/with `shippingZones` on, the rate of the zone for the shop's country/);
     expect(checkout).toMatch(/optional discount code/);
-    expect(checkout).toMatch(/no delivery-method choice/);
+    expect(checkout).not.toMatch(/no delivery-method choice/);
+    expect(checkout).toMatch(/With `shippingZones` on, a delivery step lets the customer choose among the zone's rates/);
+    expect(checkout).toMatch(/with the flag off or no zone for the shop's country there is no choice, and every order pays the flat rate/);
     // Falsifier R5 (Gemini NIT3): CheckoutForm.tsx renders StripePaymentPanel (:147), and
     // StripePaymentPanel.tsx renders <PaymentElement /> (:150) — one name for the file, on both pages.
     // customer-storefront names the file earlier on the line, so "the form" is enough there; go-live
@@ -604,5 +608,29 @@ describe('the WooCommerce status page matches the engine', () => {
     expect(woo).toMatch(/The page describes engine v0\.65\.1\. A line marked "from v0\.65\.0" is new in v0\.65\.0, and "on v0\.64\.0" beside it says what the release before it does instead\. A line marked "from v0\.64\.0" is new in v0\.64\.0, and "on v0\.63\.0" says what v0\.63\.0 does instead\. A line marked "from v0\.63\.0" is new in v0\.63\.0, and "on v0\.62\.0" says what v0\.62\.0 does instead\./);
     expect(woo).not.toMatch(/release\s+after\s+v0\.6\d\.\d/);
     expect(woo).not.toMatch(/not yet in a tagged release/);
+  });
+});
+
+describe('the WooCommerce import script is named for what it is (engine scripts/woo-import.ts)', () => {
+  // Engine `pnpm woo:import` (package.json; scripts/woo-import.ts, lib/woo/run-import.ts, lib/woo/apply.ts):
+  // the preview, which writes nothing, shipped in v0.66.0 (#752, W21-live-2a-2b); `--apply` writes the
+  // categories (#797) and then the simple products (#812, #825, #830) and sits under the engine
+  // CHANGELOG's "## Unreleased" after v0.68.0. It is an owner-run terminal script with no admin screen
+  // (the site profile prunes it: scaffold/manifest.json sitePrunedScripts). Until 2026-11-29 these two
+  // pages said a WooCommerce importer was simply "not in the box". When an engine release carries
+  // `--apply`, replace "not in a release yet" with that version, here and on the pages.
+  const PAGES = ['content/docs/why-cartwright.mdx', 'content/docs/in-the-box.mdx'];
+
+  it.each(PAGES)('%s names `pnpm woo:import`, its preview as writing nothing and its --apply as unreleased', (rel) => {
+    const src = read(rel);
+    expect(src).not.toMatch(/dedicated WooCommerce importer/);
+    const at = src.indexOf('`pnpm woo:import`');
+    expect(at, `${rel} names the script`).toBeGreaterThan(-1);
+    const near = src.slice(Math.max(0, at - 300), at + 500);
+    expect(near).toMatch(/no WooCommerce importer in the admin|not(?:\*\*)? in the box yet is a WooCommerce importer in the admin/);
+    expect(near).toMatch(/owner-run terminal script/);
+    expect(near).toMatch(/since engine v0\.66\.0/);
+    expect(near).toMatch(/writes nothing/);
+    expect(near).toMatch(/`--apply`, which writes the categories and the simple products, is on the engine's `main` branch but not in a release yet/);
   });
 });

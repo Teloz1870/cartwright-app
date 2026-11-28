@@ -112,7 +112,7 @@ Response (`201`):
 }
 ```
 
-Amounts are integers in minor units (øre for DKK), and `currency` is lowercase ISO-4217. Shipping is the shop's flat rate, waived from its free-shipping threshold (DKK 499 by default, so 0 here); there is no separate tax line. Each line's `id` repeats the feed id it was ordered by. `product_id` is the shop's internal database id and appears in responses only. `status` is `ready_for_payment` once the fulfillment address is complete, and `not_ready_for_payment`, with an entry in `messages`, until then. A session expires 30 minutes after it is created, and `complete` also needs a buyer email.
+Amounts are integers in minor units (øre for DKK), and `currency` is lowercase ISO-4217. Shipping is priced as the web checkout prices it: with `shippingZones` off, as here, the shop's flat rate, waived from its free-shipping threshold (DKK 499 by default, so 0 here); with it on, the zone rates set up in `/admin/shipping` for the shop's country, or the flat rate when there is no such zone; there is no separate tax line. Each line's `id` repeats the feed id it was ordered by. `product_id` is the shop's internal database id and appears in responses only. `status` is `ready_for_payment` once the fulfillment address is complete, and `not_ready_for_payment`, with an entry in `messages`, until then. A session expires 30 minutes after it is created, and `complete` also needs a buyer email.
 
 ## Update, cancel, complete
 

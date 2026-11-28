@@ -87,9 +87,9 @@ The MCP server at `/api/mcp` exposes a typed tool registry to external agents �
 
 `stripeTax` toggles between managed multi-country VAT via Stripe Tax (EU OSS, VAT-ID validation, invoicing) and the built-in single-rate (`policies.vatRatePct`, `pricesIncludeVat`). VAT is computed correctly at checkout either way; configured in `/admin/integrations`.
 
-## Shipping & fulfillment → flat rate + dropship routing
+## Shipping & fulfillment → shipping zones or a flat rate + dropship routing
 
-Checkout charges a flat rate: `policies.shippingDefaultDkk` per order, free from `policies.shippingFreeThresholdDkk`. Zones with weight-based rates and delivery-time estimates can be set up in `/admin/shipping` (`shippingZones`), but they are stored, not charged — checkout does not use them yet. Dropship-supplier routing works today: link products to suppliers in `/admin/leverandorer` (`Supplier` + `FulfillmentOrder` models, manual + email modes), then route an order's lines to them from the order page's Fulfillment card, which appears once `fulfillmentPdf` is on (it builds on `orderWorkspace`; both toggle in `/admin/features`, see [order management](/docs/features/order-management)).
+With `shippingZones` on (in `/admin/features`), the zones and rates you set up in `/admin/shipping` — price, free-shipping threshold, weight band, delivery time — price shipping in the cart and at checkout for the shop's own country. With the flag off, or no zone for that country, an order pays the flat rate: `policies.shippingDefaultDkk` per order, free from `policies.shippingFreeThresholdDkk`. Dropship-supplier routing works today: link products to suppliers in `/admin/leverandorer` (`Supplier` + `FulfillmentOrder` models, manual + email modes), then route an order's lines to them from the order page's Fulfillment card, which appears once `fulfillmentPdf` is on (it builds on `orderWorkspace`; both toggle in `/admin/features`, see [order management](/docs/features/order-management)).
 
 ## Content → Blog + Resolvable Genome
 
@@ -103,7 +103,7 @@ Checkout charges a flat rate: `policies.shippingDefaultDkk` per order, free from
 
 ## Compliance & ops → GDPR/DSAR, backup
 
-`lib/gdpr/` ships data-subject export + soft-erasure, retention crons, and a processor register at `/admin/processors`. A DB backup cron runs on `CRON_SECRET`. The WooCommerce-parity set (`wishlist`, `abandonedCart`, admin redirects (served from the database, no Redis needed), product CSV import/export, translation management) rounds out the migration toolkit — there is no dedicated WooCommerce importer yet; products move by CSV (simple products). A Gemini logo generator (`logoGenerator`) needs `BLOB_READ_WRITE_TOKEN`.
+`lib/gdpr/` ships data-subject export + soft-erasure, retention crons, and a processor register at `/admin/processors`. A DB backup cron runs on `CRON_SECRET`. The WooCommerce-parity set (`wishlist`, `abandonedCart`, admin redirects (served from the database, no Redis needed), product CSV import/export, translation management) rounds out the migration toolkit. There is no WooCommerce importer in the admin yet: since engine v0.66.0 an owner-run terminal script, `pnpm woo:import`, previews what importing a live WooCommerce shop's categories and products would do and writes nothing, and its `--apply`, which writes the categories and the simple products, is on the engine's `main` branch but not in a release yet. Until then products move by CSV (simple products). A Gemini logo generator (`logoGenerator`) needs `BLOB_READ_WRITE_TOKEN`.
 
 ## How fast can you actually go live?
 
