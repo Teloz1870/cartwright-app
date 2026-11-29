@@ -677,7 +677,9 @@ describe('the WooCommerce import script is named for what it is (engine scripts/
       "Since v0.66.0 the same plan also runs from the terminal: `pnpm woo:import` (`scripts/woo-import.ts`, an owner-run script that a `--profile site` scaffold leaves out) reads the migration project's shop and this catalogue, prints the counts per verdict and the first 50 rows (`--json` for all of them; `--scope` and `--only` narrow it; a wc/v3 key in `WOO_AUTH_USER` and `WOO_AUTH_PASS` adds a new product's exact stock) and writes nothing.",
       "On v0.68.0 its `--apply` answers that it is not in this version (`lib/woo/run-import.ts`); the `--apply` that writes the categories and then the simple products is on the engine's `main` branch, not in a release yet.",
       'So no release has written an imported row, and the verdicts say so:',
-      'Of the released paths above, only the Sheets sync writes a SKU,',
+      // v0.68.0 lib/products-csv.ts reads its own columns (slug, name, categorySlug), not a WooCommerce export's.
+      'Nothing in the engine reads a WooCommerce export file as it is.',
+      "Of the released paths above, only the Sheets sync writes a SKU, and none carries variants, weights, category parents or SEO titles; the sitepack restore that does carry variants, weights and SKUs reads only a Cartwright site's own export (`lib/sitepack/spec.ts`).",
       'The checks a machine cannot settle are signed off with `migration.attest`, and `dns.mail` needs that sign-off beside its DNS reading.',
       '`permalinks` matters only once something stores a permalink, which no released import does yet — on v0.62.0 leave it off)',
     ];
