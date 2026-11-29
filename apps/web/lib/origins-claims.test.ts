@@ -657,6 +657,33 @@ describe('the WooCommerce import script is named for what it is (engine scripts/
     expect(woo.split('\n').find((l) => l.startsWith('What is still not built:'))).toMatch(/On the engine's `main` branch, not yet in a release, `pnpm woo:import --apply` writes the permalink of each category and product it imports \(`lib\/woo\/apply\.ts`\)\./);
   });
 
+  it('every release qualifier on the WooCommerce status page is pinned word for word (v0.68.0 writes no imported row)', () => {
+    // Each sentence below names what no release does yet, or dates what one does. A rewrite that drops
+    // its qualifier ("v0.68.0 writes those rows") must turn this red. Engine facts at v0.68.0:
+    // lib/woo/run-import.ts:75 throws "--apply is not in this version"; scripts/woo-import.ts takes
+    // --json/--scope/--only and WOO_AUTH_USER/WOO_AUTH_PASS, and scaffold/manifest.json prunes it from
+    // the site profile; lib/woo/apply.ts does not exist at the tag. lib/tools/migration.ts makes
+    // dns.mail's status the worse of its DNS reading and the migration.attest sign-off. On engine main,
+    // lib/woo/apply.ts writes permalink, parentId and extraCategories (the ProductCategory rows).
+    const woo = read('content/docs/migrate/woocommerce.mdx');
+    const QUALIFIED = [
+      '**there is no WooCommerce importer in the admin, and no release has one that writes.**',
+      'What a release has are building blocks',
+      "nothing here reads the old site, and the import that carries its addresses across is not yet in a release:",
+      "What is still not built: in a release no import, admin field or tool writes the column — `pnpm woo:import` plans each row's permalink and writes nothing (below) — so on a shop today the option has nothing to serve and old addresses still need redirects.",
+      "No release sets a parent yet — the import run that carries the tree across, `pnpm woo:import --apply`, is on the engine's `main` branch, not yet in a release:",
+      "No release writes those rows yet either; on `main`, `--apply` writes them for each product's extra categories.",
+      'it writes nothing to the catalogue, and the run that writes is not yet in a release (below).',
+      "Since v0.66.0 the same plan also runs from the terminal: `pnpm woo:import` (`scripts/woo-import.ts`, an owner-run script that a `--profile site` scaffold leaves out) reads the migration project's shop and this catalogue, prints the counts per verdict and the first 50 rows (`--json` for all of them; `--scope` and `--only` narrow it; a wc/v3 key in `WOO_AUTH_USER` and `WOO_AUTH_PASS` adds a new product's exact stock) and writes nothing.",
+      "On v0.68.0 its `--apply` answers that it is not in this version (`lib/woo/run-import.ts`); the `--apply` that writes the categories and then the simple products is on the engine's `main` branch, not in a release yet.",
+      'So no release has written an imported row, and the verdicts say so:',
+      'Of the released paths above, only the Sheets sync writes a SKU,',
+      'The checks a machine cannot settle are signed off with `migration.attest`, and `dns.mail` needs that sign-off beside its DNS reading.',
+      '`permalinks` matters only once something stores a permalink, which no released import does yet — on v0.62.0 leave it off)',
+    ];
+    for (const sentence of QUALIFIED) expect(woo, sentence.slice(0, 60)).toContain(sentence);
+  });
+
   it('the status page lists the board checks that run on v0.68.0, dated, and none it does not have (lib/migration/runner.ts)', () => {
     // v0.68.0: catalog.ts has 42 checks, 14 required. RUNNABLE_CHECKS (runner.ts) = url.parity, url.content,
     // seo.head, seo.product-jsonld, data.counts, redirect.imported, redirect.active, redirect.legacy-shadow;
