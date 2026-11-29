@@ -80,6 +80,8 @@ Next steps:
   Content lives in brand.config.ts; design via designs/ and the shipped packs.
 ```
 
+The `localhost:3000` in that comment is the usual address, not a promise: `pnpm dev` serves on the port it prints — 3000, or the next free one (3001, 3002, …) when 3000 is taken — so open the `Local:` address it shows; `/` takes you on to `/en`.
+
 The CLI then prints its shared epilogue (a CI-workflow note, GitHub/Vercel lines written for the shop profiles, and a Quick Start link); it applies to the shop profiles and can be ignored here — the five lines above are the site's.
 
 Verify it is what it says — no database anywhere in the repo, and it boots without needing an environment variable (the CLI still writes a generic `.env`/`.env.local`; delete both and it still answers 200):
