@@ -201,6 +201,7 @@ describe('origin claims stay honest', () => {
  */
 describe('the WooCommerce status page matches the engine', () => {
   const woo = read('content/docs/migrate/woocommerce.mdx');
+  const IMPORTER = '**A WooCommerce importer in the admin, or in a release that writes.**';
   const lineWith = (src: string, needle: string) => src.split('\n').find((l) => l.includes(needle)) ?? '';
 
   it('dates trailingSlash routing to v0.60.0 (engine CHANGELOG v0.60.0), not v0.61.0', () => {
@@ -575,7 +576,7 @@ describe('the WooCommerce status page matches the engine', () => {
     // components/voice/VoiceShopButton.tsx:37 call it. v0.64.0 had pathname?.startsWith("/admin")
     // in all three, so under localePrefix "never" a storefront /administration hid them; under
     // "always" usePathname() is /en/administration, never affected.
-    const importer = lineWith(woo, '**A WooCommerce importer.**');
+    const importer = lineWith(woo, IMPORTER);
     expect(importer).toMatch(/From v0\.65\.0 an `X-WP-Total` or `X-WP-TotalPages` count past 2\^53 reads as unknown, as a missing one does, and a redirect on the shop's `wp\/v2` product route ends the read with the redirect's status and address \(`lib\/woo\/client\.ts`\); on v0\.64\.0 such a count is rounded, which leaves a saved plan that neither the tool nor `\/admin\/migration` can read, and the redirect only flags the plan as missing the status and Yoast fields\. A 401, 403 or 404 on that route leaves those fields out on both\./);
     const login = lineWith(woo, '**A `200` on the login page**');
     expect(login).toMatch(/On v0\.64\.0, under `"never"`, such a page — `\/administration\/` — still renders without the first-run welcome guide, the AI assistant button and the voice-shopping button \(each where its flag is on\), which hide themselves on any address that begins with `\/admin`; from v0\.65\.0 they read `\/admin` as a whole segment too \(`lib\/path-segments\.ts`\), so the page keeps them\. Under `"always"` its address carries the language \(`\/en\/administration\/`\), and it keeps them on both\./);
@@ -591,21 +592,33 @@ describe('the WooCommerce status page matches the engine', () => {
     // create / conflict / orphan / blocked until W21-live-2), writes only settings.wooPlan on the
     // MigrationProject, and app/admin/migration/page.tsx renders it in the
     // "WooCommerce import plan (dry run)" card (WOO_PLAN_LIST_CAP = 20). v0.63.0 has none of it.
-    const importer = lineWith(woo, '**A WooCommerce importer.**');
+    const importer = lineWith(woo, IMPORTER);
     expect(importer).toMatch(/on v0\.63\.0 nothing calls it\. From v0\.64\.0 the `migration\.woo_plan` tool does/);
     expect(importer).toMatch(/a dry run, behind the runtime flag `migrationDashboard`, scope `settings:read`, and one of the commerce tools a scaffold without the webshop module leaves out/);
-    expect(importer).toMatch(/a WordPress installed in a subdirectory, such as `https:\/\/example\.com\/shop\/`, is not yet supported/);
-    expect(importer).toMatch(/or when it differs from this shop's own setting — every product is blocked/);
-    expect(importer).toMatch(/the first 50 rows that need a look; a row to create is only counted/);
+    // Engine v0.65.0 (W21-STOREPATH): lib/woo/client.ts reads <origin><path>/wp-json/, and the tool's
+    // description says so; v0.64.0's said a subdirectory install "is not supported yet". The page said
+    // "is not yet supported" with no release until 2026-11-29, false on every release it described.
+    expect(importer).toMatch(/On v0\.64\.0 it reads the shop at the root of that address only, so a WordPress installed in a subdirectory, such as `https:\/\/example\.com\/shop\/`, is not supported there; from v0\.65\.0 it reads it at the address's path too \(`https:\/\/example\.com\/shop\/wp-json\/`\)\./);
+    expect(importer).not.toMatch(/is not yet supported/);
+    // v0.66.0 to v0.68.0 lib/tools/migration-woo.ts: "every simple product is blocked", and the first 50
+    // rows are "conflict, orphan and blocked, then skip; a row to create or left unchanged is only counted".
+    expect(importer).toMatch(/or when it differs from this shop's own setting — every simple product is blocked/);
+    expect(importer).toMatch(/the first 50 rows that need a look; a row to create, or from v0\.66\.0 one left unchanged, is only counted/);
     expect(importer).toMatch(/writes nothing to the catalogue/);
-    expect(importer).toMatch(/every row plans as a create, a conflict, an orphan or blocked/);
-    expect(importer).toMatch(/The run that writes, images, variants and stock are not built\./);
+    // decide() (v0.66.0, lib/woo/decide.ts): unchanged / conflict noBaseline / skip unsupportedType or
+    // deletedHere; update stays 0 while no baseline exists. v0.65.1's description: create, conflict,
+    // orphan or blocked only.
+    expect(importer).toMatch(/from v0\.66\.0 update stays 0, a row already here from an earlier import is unchanged when it matches the source and a conflict when it differs, since nothing says which side changed, and a product that is not simple, or one deleted here, is a skip; on v0\.65\.1 every row plans as a create, a conflict, an orphan or blocked/);
+    // Engine main lib/woo/apply.ts creates a product with images: "[]"; decide() skips unsupportedType.
+    expect(importer).toMatch(/Images and variants are not imported on `main` either: `--apply` writes a product without its images, and a product that is not simple is a skip\./);
+    expect(importer).not.toMatch(/The run that writes, images, variants and stock are not built/);
     expect(importer).not.toMatch(/nothing calls it yet/);
     const board = lineWith(woo, '**A migration board that runs every check.**');
     expect(board).toMatch(/From v0\.64\.0 the board also shows the last WooCommerce import plan \(`migration\.woo_plan`, a dry run\) in its own card/);
     // The header defines the markers the lines above use. Since v0.65.0 shipped (and v0.65.1, a
     // dependency patch, after it), nothing on the page is an unreleased "from the release after" line.
-    expect(woo).toMatch(/The page describes engine v0\.65\.1\. A line marked "from v0\.65\.0" is new in v0\.65\.0, and "on v0\.64\.0" beside it says what the release before it does instead\. A line marked "from v0\.64\.0" is new in v0\.64\.0, and "on v0\.63\.0" says what v0\.63\.0 does instead\. A line marked "from v0\.63\.0" is new in v0\.63\.0, and "on v0\.62\.0" says what v0\.62\.0 does instead\./);
+    // Since 2026-11-29 the page describes v0.68.0, create-cartwright 2.9.21's DEFAULT_REF (apps/cli/src/refs.ts).
+    expect(woo).toMatch(/The page describes engine v0\.68\.0, the release `npx create-cartwright@latest` scaffolds\. A line marked "from v0\.66\.0" or "since v0\.66\.0" is new in v0\.66\.0, and "on v0\.65\.1" beside it says what the release before it does instead\. A line that names the engine's `main` branch says what no release has yet\. A line marked "from v0\.65\.0" is new in v0\.65\.0, and "on v0\.64\.0" beside it says what the release before it does instead\. A line marked "from v0\.64\.0" is new in v0\.64\.0, and "on v0\.63\.0" says what v0\.63\.0 does instead\. A line marked "from v0\.63\.0" is new in v0\.63\.0, and "on v0\.62\.0" says what v0\.62\.0 does instead\./);
     expect(woo).not.toMatch(/release\s+after\s+v0\.6\d\.\d/);
     expect(woo).not.toMatch(/not yet in a tagged release/);
   });
@@ -619,7 +632,7 @@ describe('the WooCommerce import script is named for what it is (engine scripts/
   // (the site profile prunes it: scaffold/manifest.json sitePrunedScripts). Until 2026-11-29 these two
   // pages said a WooCommerce importer was simply "not in the box". When an engine release carries
   // `--apply`, replace "not in a release yet" with that version, here and on the pages.
-  const PAGES = ['content/docs/why-cartwright.mdx', 'content/docs/in-the-box.mdx'];
+  const PAGES = ['content/docs/why-cartwright.mdx', 'content/docs/in-the-box.mdx', 'content/docs/migrate/woocommerce.mdx'];
 
   it.each(PAGES)('%s names `pnpm woo:import`, its preview as writing nothing and its --apply as unreleased', (rel) => {
     const src = read(rel);
@@ -629,8 +642,33 @@ describe('the WooCommerce import script is named for what it is (engine scripts/
     const near = src.slice(Math.max(0, at - 300), at + 500);
     expect(near).toMatch(/no WooCommerce importer in the admin|not(?:\*\*)? in the box yet is a WooCommerce importer in the admin/);
     expect(near).toMatch(/owner-run terminal script/);
-    expect(near).toMatch(/since engine v0\.66\.0/);
+    expect(near).toMatch(/since engine v0\.66\.0/i);
     expect(near).toMatch(/writes nothing/);
     expect(near).toMatch(/`--apply`, which writes the categories and the simple products, is on the engine's `main` branch but not in a release yet/);
+  });
+
+  it('the WooCommerce status page no longer says the engine has no importer (false since v0.66.0)', () => {
+    // Until 2026-11-29 its first line said "there is no WooCommerce importer in the engine" while
+    // v0.68.0 (create-cartwright 2.9.21's DEFAULT_REF) ships scripts/woo-import.ts and `woo:import` in package.json.
+    const woo = read('content/docs/migrate/woocommerce.mdx');
+    expect(woo).not.toMatch(/no WooCommerce importer in the engine/);
+    expect(woo).not.toMatch(/Nothing in the engine sets a parent yet|Nothing in the engine writes those rows yet/);
+    // Engine main lib/woo/apply.ts writes each row's permalink; v0.68.0's run-import.ts refuses --apply.
+    expect(woo.split('\n').find((l) => l.startsWith('What is still not built:'))).toMatch(/On the engine's `main` branch, not yet in a release, `pnpm woo:import --apply` writes the permalink of each category and product it imports \(`lib\/woo\/apply\.ts`\)\./);
+  });
+
+  it('the status page lists the board checks that run on v0.68.0, dated, and none it does not have (lib/migration/runner.ts)', () => {
+    // v0.68.0: catalog.ts has 42 checks, 14 required. RUNNABLE_CHECKS (runner.ts) = url.parity, url.content,
+    // seo.head, seo.product-jsonld, data.counts, redirect.imported, redirect.active, redirect.legacy-shadow;
+    // lib/tools/migration.ts adds DNS_CHECKS (dns.web, dns.ttl) and dns.mail. v0.63.0/v0.64.0 ran url.parity
+    // alone, v0.65.0 added url.content, seo.head, data.counts and the two DNS checks, v0.66.0 the rest.
+    // data.prices and data.stock are in RUNNABLE_CHECKS on engine main only (#804, #810).
+    const woo = read('content/docs/migrate/woocommerce.mdx');
+    const board = woo.split('\n').find((l) => l.includes('**A migration board that runs every check.**')) ?? '';
+    expect(board).toMatch(/lists 42 checks a move has to pass before the DNS switch, marks the 14 required ones/);
+    expect(board).not.toMatch(/One runs today/);
+    expect(board).toMatch(/On v0\.63\.0 and v0\.64\.0 one of them runs: `url\.parity`/);
+    expect(board).toMatch(/From v0\.65\.0 the tool also runs `url\.content`, `seo\.head`, `data\.counts` \(on a webshop\), `dns\.web` and `dns\.ttl`, and from v0\.66\.0 `seo\.product-jsonld`, `redirect\.imported`, `redirect\.active`, `redirect\.legacy-shadow` and `dns\.mail`: eleven of the 42 on v0\.68\.0/);
+    expect(board).toMatch(/`data\.prices` and `data\.stock` also run on the engine's `main` branch, not in a release yet\./);
   });
 });

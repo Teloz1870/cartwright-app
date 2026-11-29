@@ -103,6 +103,19 @@ describe('agent runbooks start the dev server like the rules files', () => {
     expect(define, 'BASE is defined before the first step uses it').toBeLessThan(shell.indexOf('"$BASE'));
   });
 
+  it('the plain-website guide tells a person that `pnpm dev` serves on the port it prints, beside the quoted localhost:3000', () => {
+    // A human line, so the shell-block rule above does not reach it: the page quotes the CLI's next
+    // steps (apps/cli/src/next-steps.ts prints `# http://localhost:3000/en`), and Next moves to 3001,
+    // 3002, … when 3000 is taken — what app#465 made `--start` print. Every port-3000 URL on the page
+    // sits within reach of the sentence that says so.
+    const page = read('content/docs/getting-started/plain-website.mdx');
+    const SAYS = /`pnpm dev` serves on the port it prints — 3000, or the next free one \(3001, 3002, …\) when 3000 is taken — so open the `Local:` address it shows/;
+    expect(page).toMatch(SAYS);
+    const urls = [...page.matchAll(/https?:\/\/localhost:3000/g)];
+    expect(urls.length, 'the page still quotes the CLI line').toBeGreaterThan(0);
+    for (const m of urls) expect(page.slice(m.index!, m.index! + 600), `localhost:3000 @${m.index}`).toMatch(SAYS);
+  });
+
   it('a quoted timing says which release it was measured on', () => {
     // The ~99 s Path B run was measured once, on engine v0.35.0 (June 2026),
     // before dev:agent existed (apps/web/app/changelog/page.tsx, v0.35.0 entry).
