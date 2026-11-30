@@ -37,6 +37,8 @@ export function discoveryLinkHeader(pathname: string): string {
     '</llms.txt>; rel="index"; type="text/plain"',
     '</openapi.json>; rel="service-desc"; type="application/json"',
     '</.well-known/api-catalog>; rel="api-catalog"',
+    // ARD v0.91 §5.1: a consumer MUST honour a `rel="ard"` link.
+    '</.well-known/ard.json>; rel="ard"; type="application/json"',
   ];
 
   const twin = markdownTwin(pathname);

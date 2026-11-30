@@ -51,7 +51,27 @@ const TRUST_MANIFEST = {
   ],
 } as const;
 
-/** Agentic Resource Discovery — agenticresourcediscovery.org, spec version 1.0. */
+/**
+ * Where ARD v0.91 §5.1 publishes the catalogue, and the v0.9 path it replaced.
+ *
+ * A v0.91 consumer MUST fetch `ard.json` (and MUST follow a `rel="ard"` link);
+ * `ai-catalog.json` is the predecessor a consumer MAY still read. Both serve the
+ * one object below through `aiCatalogResponse()`, so they cannot drift apart.
+ */
+export const ARD_CATALOG_PATH = '/.well-known/ard.json';
+export const ARD_PREDECESSOR_PATH = '/.well-known/ai-catalog.json';
+
+/**
+ * Agentic Resource Discovery catalogue — agenticresourcediscovery.org, ARD v0.91.
+ *
+ * `specVersion` is the version of this manifest's own format, written the way
+ * the spec's examples write it. It is NOT the ARD spec version (that is v0.91).
+ *
+ * `representativeQueries` (ARD §4.2, SHOULD, 2–5 per entry) are questions a
+ * user might ask that the entry can answer. Each one must be answerable by THAT
+ * resource as it ships today — a sample query that promises a capability the
+ * resource lacks is the same lie as a URL that 404s.
+ */
 export const AI_CATALOG = {
   specVersion: '1.0',
   host: {
@@ -67,6 +87,11 @@ export const AI_CATALOG = {
       url: `${SITE_URL}/llms.txt`,
       description:
         'Start here: what Cartwright is, an explicit "when to use this" section naming the jobs it fits and the jobs it does not, and an index of every documentation page.',
+      representativeQueries: [
+        'What is Cartwright and when should I use it?',
+        'Which jobs is Cartwright the wrong tool for?',
+        'How do I scaffold a plain website with no database using Cartwright?',
+      ],
       trustManifest: TRUST_MANIFEST,
     },
     {
@@ -76,6 +101,12 @@ export const AI_CATALOG = {
       url: `${SITE_URL}/openapi.json`,
       description:
         'OpenAPI 3.1 description of the public endpoints served by cartwright.app: published CLI version, Plus access-key verification, design-gallery counts and the contact surfaces. No authentication required.',
+      representativeQueries: [
+        'Which create-cartwright version is published on npm right now?',
+        'How do I verify a Cartwright Plus access key over HTTP?',
+        'How many likes has each design in the Cartwright gallery received?',
+        'How can I send a message to the Cartwright maintainers through an API?',
+      ],
       trustManifest: TRUST_MANIFEST,
     },
     {
@@ -85,6 +116,13 @@ export const AI_CATALOG = {
       url: `${SITE_URL}/api/mcp`,
       description:
         'Streamable HTTP MCP server, unauthenticated and read-only: documentation search, the design-pack catalogue, the published CLI version, and a fit/no-fit summary of the engine.',
+      // One per tool: search_docs, list_designs, describe_engine, get_cli_version.
+      representativeQueries: [
+        'Search the Cartwright documentation for how API keys and scopes work.',
+        'Which Cartwright design packs are built for a webshop, and which are Pro-tier?',
+        'Is Cartwright a good fit for a site that sells by quote instead of a cart?',
+        'What is the latest published version of create-cartwright?',
+      ],
       trustManifest: TRUST_MANIFEST,
     },
     {
@@ -94,10 +132,28 @@ export const AI_CATALOG = {
       url: `${SITE_URL}/llms-full.txt`,
       description:
         'Every documentation page concatenated as one plain-text document, for ingestion in a single fetch instead of a crawl.',
+      representativeQueries: [
+        'Give me the complete Cartwright documentation as one text file.',
+        'How does a Cartwright shop charge a customer in their own currency?',
+        'How do I create an API key so an AI agent can call a Cartwright shop\'s tools?',
+      ],
       trustManifest: TRUST_MANIFEST,
     },
   ],
 } as const;
+
+/**
+ * The one response both catalogue paths serve — same body, same headers. It is
+ * an index of resources this origin already serves; it adds no capability.
+ */
+export function aiCatalogResponse(): Response {
+  return Response.json(AI_CATALOG, {
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'public, max-age=0, s-maxage=3600, stale-while-revalidate=86400',
+    },
+  });
+}
 
 /**
  * RFC 9727 API catalog, expressed as an RFC 9264 linkset.

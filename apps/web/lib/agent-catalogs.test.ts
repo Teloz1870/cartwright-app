@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { AI_CATALOG, API_CATALOG, API_CATALOG_CONTENT_TYPE } from './agent-catalogs';
-import { SITE_URL } from './agent-resources';
+import {
+  AI_CATALOG,
+  API_CATALOG,
+  API_CATALOG_CONTENT_TYPE,
+  ARD_CATALOG_PATH,
+  ARD_PREDECESSOR_PATH,
+} from './agent-catalogs';
+import { AGENT_RESOURCES, SITE_URL } from './agent-resources';
+import { discoveryLinkHeader } from './discovery-links';
 import { routeExists } from './route-exists';
 import { GET as AI_GET } from '../app/.well-known/ai-catalog.json/route';
+import { GET as ARD_GET } from '../app/.well-known/ard.json/route';
 import { GET as API_GET } from '../app/.well-known/api-catalog/route';
 
 /**
@@ -71,8 +79,10 @@ describe('the MCP entry is claimed only because the server exists', () => {
   });
 });
 
-describe('ARD catalog shape (spec version 1.0)', () => {
+describe('ARD catalog shape (ARD v0.91)', () => {
   it('carries specVersion, host and entries', () => {
+    // `specVersion` is the manifest format's own field, as the spec's examples
+    // write it — not the ARD spec version, which is v0.91.
     expect(AI_CATALOG.specVersion).toBe('1.0');
     expect(AI_CATALOG.host.identifier).toBe('cartwright.app');
     expect(AI_CATALOG.host.displayName.length).toBeGreaterThan(0);
@@ -96,6 +106,67 @@ describe('ARD catalog shape (spec version 1.0)', () => {
   it('uses unique identifiers', () => {
     const ids = AI_CATALOG.entries.map((e) => e.identifier);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('gives every entry 2–5 distinct, non-empty representativeQueries (ARD §4.2)', () => {
+    // Without them a registry marks the catalogue "Searchable: Not met".
+    for (const e of AI_CATALOG.entries) {
+      const qs: readonly unknown[] = e.representativeQueries;
+      expect(Array.isArray(qs), e.displayName).toBe(true);
+      expect(qs.length, e.displayName).toBeGreaterThanOrEqual(2);
+      expect(qs.length, e.displayName).toBeLessThanOrEqual(5);
+      for (const q of qs) {
+        expect(typeof q, e.displayName).toBe('string');
+        expect((q as string).trim().length, e.displayName).toBeGreaterThan(10);
+      }
+      expect(new Set(qs).size, e.displayName).toBe(qs.length);
+    }
+  });
+
+  it('asks the MCP entry only what its four tools answer', () => {
+    // search_docs, list_designs, describe_engine, get_cli_version — one sample
+    // per tool, and nothing that needs a write, a key, or a shop.
+    const mcp = AI_CATALOG.entries.find((e) => e.url.endsWith('/api/mcp'))!;
+    const blob = mcp.representativeQueries.join(' ').toLowerCase();
+    expect(blob).toContain('search the cartwright documentation');
+    expect(blob).toContain('design packs');
+    expect(blob).toContain('good fit');
+    expect(blob).toContain('version of create-cartwright');
+    expect(blob).not.toMatch(/\b(create a|update|delete|order|checkout)\b/);
+  });
+});
+
+describe('the catalogue lives at the ARD v0.91 address, and the v0.9 one still answers', () => {
+  it('names the two paths ARD v0.91 §5.1 defines', () => {
+    expect(ARD_CATALOG_PATH).toBe('/.well-known/ard.json');
+    expect(ARD_PREDECESSOR_PATH).toBe('/.well-known/ai-catalog.json');
+    expect(routeExists(ARD_CATALOG_PATH)).toBe(true);
+    expect(routeExists(ARD_PREDECESSOR_PATH)).toBe(true);
+  });
+
+  it('serves byte-identical bodies and identical headers at both paths', async () => {
+    const [ard, legacy] = [ARD_GET(), AI_GET()];
+    expect(ard.status).toBe(200);
+    expect(legacy.status).toBe(200);
+    expect(ard.headers.get('content-type')).toBe(legacy.headers.get('content-type'));
+    expect(ard.headers.get('cache-control')).toBe(legacy.headers.get('cache-control'));
+    const body = await ard.text();
+    expect(body).toBe(await legacy.text());
+    expect(JSON.parse(body)).toEqual(AI_CATALOG);
+  });
+
+  it('is listed among the machine resources, next to its predecessor', () => {
+    const paths = AGENT_RESOURCES.map((r) => r.path);
+    expect(paths).toContain(ARD_CATALOG_PATH);
+    expect(paths).toContain(ARD_PREDECESSOR_PATH);
+  });
+
+  it('is advertised with rel="ard" in the Link header on every page', () => {
+    for (const p of ['/', '/pricing', '/docs/introduction']) {
+      expect(discoveryLinkHeader(p), p).toContain(
+        `<${ARD_CATALOG_PATH}>; rel="ard"`,
+      );
+    }
   });
 });
 
@@ -174,7 +245,7 @@ describe('the served responses', () => {
   });
 
   it('both are cacheable — they change only when the code does', () => {
-    for (const res of [AI_GET(), API_GET()]) {
+    for (const res of [ARD_GET(), AI_GET(), API_GET()]) {
       expect(res.headers.get('cache-control')).toContain('s-maxage=');
     }
   });
