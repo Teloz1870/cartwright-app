@@ -1,5 +1,12 @@
 # create-cartwright
 
+## 2.9.22
+
+### Patch Changes
+
+- 26bdd18: The AI scaffolder's interview now checks the shop brief the model returns against the brief schema before anything is built: an invalid slug, a colour that is not hex, an unknown country or currency code, or more than 40 products is sent back to the model with the problems listed (at most twice), and if it is still wrong the CLI stops with one clear message instead of scaffolding from it. The interview also ends: after 12 questions the model is told to finish with what it has.
+- 01daf18: `--start` no longer prints `open http://localhost:3000/en` before the server runs: it reads the port from Next's own `Local:` line and then prints `➜ Open: <that URL>/<your defaultLocale>`, so with port 3000 taken you are sent to 3001, not to somebody else's server. The site-profile agent block now points at the `--profile site` scaffold? callouts in `.claude/CLAUDE.md` instead of a "first line" that is the file's title, and the package README says to open the URL `pnpm dev` prints (3000 is only the default) and tells agents about `pnpm dev:agent` and `.cartwright/dev-url`.
+
 ## 2.9.21
 
 ### Patch Changes
