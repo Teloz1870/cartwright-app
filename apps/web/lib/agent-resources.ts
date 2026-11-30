@@ -67,10 +67,17 @@ export const AGENT_RESOURCES: AgentResource[] = [
     contentType: 'application/linkset+json',
   },
   {
-    path: '/.well-known/ai-catalog.json',
-    title: 'Agentic resource catalog (ARD)',
+    path: '/.well-known/ard.json',
+    title: 'Agentic resource catalog (ARD v0.91)',
     description:
-      'Every agentic resource this origin serves, as an Agentic Resource Discovery catalogue.',
+      'Every agentic resource this origin serves, with sample queries, as an Agentic Resource Discovery catalogue.',
+    contentType: 'application/json',
+  },
+  {
+    path: '/.well-known/ai-catalog.json',
+    title: 'Agentic resource catalog (ARD v0.9 path)',
+    description:
+      'The same ARD catalogue at its pre-v0.91 address, kept for older consumers.',
     contentType: 'application/json',
   },
   {
