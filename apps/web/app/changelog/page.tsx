@@ -40,7 +40,7 @@ const RELEASES: Release[] = [
   {
     engine: 'v0.69.0',
     date: 'December 2026',
-    title: 'The WooCommerce importer writes, refunds are booked as Stripe answers, and discount limits hold under racing checkouts',
+    title: 'The WooCommerce importer writes, refunds are booked as Stripe answers, and discount limits hold when storefront checkouts race',
     description: (
       <>
         <strong>This release changes the schema: run <code>pnpm db:push</code> before deploying</strong> —{' '}
@@ -60,8 +60,9 @@ const RELEASES: Release[] = [
       'Upgrading on Turso — run this through turso db shell: ALTER TABLE "OrderItem" ADD COLUMN "metaJson" TEXT;',
       'The WooCommerce importer writes — pnpm woo:import --apply brings a shop’s categories and simple products across after the dry-run preview (pnpm woo:import without --apply); variable and grouped products are skipped for now. A product WooCommerce hides arrives as a draft, and the preview plans each product’s images with every old address each image answers at. The migration board on /admin/migration checks every imported price to the øre and every stock policy against the old shop.',
       'Refunds are harder to get wrong — each refund is its own operation, written on the order before Stripe is called, so pressing Refund again after an error repeats that refund instead of sending a second one, and a refund Stripe answers failed or canceled is no longer booked as refunded.',
-      'Security (CW-2026-017) — a discount code with a usage limit can no longer be used past it by storefront checkouts at the same moment (the agent checkout is not covered yet); the supplier’s packing-slip mail escapes customer text; a logged-in customer can only subscribe to the price the shop configured. The storefront proxy no longer writes request URLs, reset and magic-link tokens included, to the production log, and the Phone.inc webhook now verifies Phone.inc’s signature.',
-      'With urls.permalinks on, a CMS page or blog post answers at a permalink stored on it (nothing stores one yet; the importer will), and a redirect written with æ, ø or å matches however the address is encoded. A shop with the public agent surface (mcpPublic on) serves its agent catalog at /.well-known/ard.json.',
+      'Security fixes (CW-2026-017) — a discount code with a usage limit can no longer be used past it by storefront checkouts at the same moment (the agent checkout is not covered yet); the supplier’s packing-slip mail escapes every value it writes; a logged-in customer can only subscribe to the price the shop configured.',
+      'Two more security fixes, not part of CW-2026-017 — the storefront proxy no longer writes request URLs, reset and magic-link tokens included, to the production log, and the Phone.inc webhook now verifies Phone.inc’s signature.',
+      'With urls.permalinks on, a CMS page or blog post answers at a permalink stored on it (nothing stores one yet; the importer will). A redirect written with æ, ø or å matches however the address is encoded. A shop with the public agent surface (mcpPublic on) serves its agent catalog at /.well-known/ard.json.',
     ],
   },
   {
