@@ -38,6 +38,34 @@ type Release = {
 // FALLBACK_ENGINE_VERSION (lib/engine.ts), which the template-bump PR moves.
 const RELEASES: Release[] = [
   {
+    engine: 'v0.69.0',
+    date: 'December 2026',
+    title: 'The WooCommerce importer writes, refunds are booked as Stripe answers, and discount limits hold when storefront checkouts race',
+    description: (
+      <>
+        <strong>This release changes the schema: run <code>pnpm db:push</code> before deploying</strong> —{' '}
+        <code>OrderItem</code> gains one nullable column, <code>metaJson</code>; against a database that has not been
+        pushed, order queries fail. On Turso, which <code>prisma db push</code> cannot reach, run the statement below
+        through <code>turso db shell</code>. A shop with the <code>phoneWidget</code> flag on must set{' '}
+        <code>PHONE_INC_WEBHOOK_SECRET</code> to the Phone.inc subscription&rsquo;s signing secret before updating, or
+        every webhook delivery is answered <code>503</code>. Dependencies move to Next 16.5.0 and <code>ai</code> 7.1. See{' '}
+        <Link href="/docs/migrate/woocommerce" className="text-cw-terracotta hover:underline">
+          Moving from WooCommerce
+        </Link>
+        .
+      </>
+    ),
+    icon: <Package className="w-5 h-5 text-cw-terracotta" />,
+    features: [
+      'Upgrading on Turso — run this through turso db shell: ALTER TABLE "OrderItem" ADD COLUMN "metaJson" TEXT;',
+      'The WooCommerce importer writes — pnpm woo:import --apply brings a shop’s categories and simple products across after the dry-run preview (pnpm woo:import without --apply); variable and grouped products are skipped for now. A product WooCommerce hides arrives as a draft, and the preview plans each product’s images with every old address each image answers at. The migration board on /admin/migration checks every imported price to the øre and every stock policy against the old shop.',
+      'Refunds are harder to get wrong — each refund is its own operation, written on the order before Stripe is called, so pressing Refund again after an error repeats that refund instead of sending a second one, and a refund Stripe answers failed or canceled is no longer booked as refunded.',
+      'Security fixes (CW-2026-017) — a discount code with a usage limit can no longer be used past it by storefront checkouts at the same moment (the agent checkout is not covered yet); the supplier’s packing-slip mail escapes every value it writes; a logged-in customer can only subscribe to the price the shop configured.',
+      'Two more security fixes, not part of CW-2026-017 — the storefront proxy no longer writes request URLs, reset and magic-link tokens included, to the production log, and the Phone.inc webhook now verifies Phone.inc’s signature.',
+      'With urls.permalinks on, a CMS page or blog post answers at a permalink stored on it (nothing stores one yet; the importer will). A redirect written with æ, ø or å matches however the address is encoded. A shop with the public agent surface (mcpPublic on) serves its agent catalog at /.well-known/ard.json.',
+    ],
+  },
+  {
     engine: 'v0.68.0',
     date: 'November 2026',
     title: 'A delivery step in checkout, semantic search that works again, and refused mail that no longer counts as sent',
