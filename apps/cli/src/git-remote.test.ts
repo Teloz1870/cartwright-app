@@ -2,7 +2,7 @@ import { execSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { hasGitRemote } from "./scaffold.js";
 
@@ -50,6 +50,22 @@ describe("hasGitRemote", () => {
     const dir = mkdtempSync(join(tmpdir(), "cw-nogit-"));
     dirs.push(dir);
 
-    expect(hasGitRemote(dir)).toBe(false);
+    // git answers "fatal: not a git repository" on stderr, and execSync copies a
+    // child's stderr onto ours when it is given no stdio — so this one case
+    // printed that line in the middle of a green run (APP-CLI-TEST-GIT-NOISE).
+    // Hold what is written while it runs; a noisy fatal in a passing suite
+    // teaches everyone to skim past the next real one.
+    const written: string[] = [];
+    const quiet = vi.spyOn(process.stderr, "write").mockImplementation(((chunk: string | Uint8Array) => {
+      written.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write);
+    try {
+      expect(hasGitRemote(dir)).toBe(false);
+    } finally {
+      quiet.mockRestore();
+    }
+    // At most git's own one-line complaint — never a stack or a second message.
+    expect(written.join("").trim().split("\n").filter(Boolean).length).toBeLessThanOrEqual(1);
   });
 });

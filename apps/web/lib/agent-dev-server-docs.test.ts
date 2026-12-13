@@ -17,7 +17,10 @@ import { join } from 'node:path';
  * server that was someone else's.
  *
  * Human lines ("open http://localhost:3000") are not policed here; only the
- * shell blocks of the runbooks an agent executes are.
+ * shell blocks of the runbooks an agent executes are — plus any `curl`/`wget`
+ * in any fence, since an agent copies a call out of a `text` block as readily.
+ * APP-DEVSERVER-DOCS-TEST-NITS widened the rule to every way a step goes wrong
+ * that it used to miss; the "catches every way" test pins each one.
  */
 const WEB = join(__dirname, '..');
 const read = (rel: string) => readFileSync(join(WEB, rel), 'utf8');
@@ -33,27 +36,97 @@ function cliConstant(name: string): string {
   return m[1];
 }
 
-/** The lines of every ```bash / ```sh fence, indented fences (inside <Steps>) included. */
+/** Fence languages an agent runs. `text` and code fences may quote CLI output, which is not run. */
+const SHELL_LANGS = new Set(['bash', 'sh', 'shell', 'zsh', 'console', 'shellscript', '']);
+
+/** Every fenced block, indented fences (inside <Steps>) included, with its language. */
+function fences(mdx: string): { lang: string; lines: string[] }[] {
+  return [...mdx.matchAll(/^[ \t]*```(\w*)[^\n]*\n([\s\S]*?)^[ \t]*```/gm)].map((m) => ({
+    lang: m[1],
+    lines: m[2].split('\n'),
+  }));
+}
+
+/** The lines of every shell fence (see SHELL_LANGS). */
 function shellLines(mdx: string): string[] {
+  return fences(mdx).flatMap((f) => (SHELL_LANGS.has(f.lang) ? f.lines : []));
+}
+
+/** Shell lines as the commands bash runs: `# comments` dropped, `\` continuations joined. */
+function commands(lines: string[]): string[] {
   const out: string[] = [];
-  for (const m of mdx.matchAll(/^[ \t]*```(\w*)[^\n]*\n([\s\S]*?)^[ \t]*```/gm)) {
-    if (m[1] === 'bash' || m[1] === 'sh' || m[1] === 'shell') out.push(...m[2].split('\n'));
+  let pending = '';
+  for (const line of lines) {
+    const code = line.replace(/(^|\s)#.*$/, '').trimEnd();
+    if (code.endsWith('\\')) {
+      pending += `${code.slice(0, -1)} `;
+      continue;
+    }
+    out.push((pending + code).trim());
+    pending = '';
   }
-  return out;
+  if (pending) out.push(pending.trim());
+  return out.filter(Boolean);
+}
+
+/** Starts a dev server any way but `dev:agent`: `pnpm dev`, `pnpm run dev &`, `npm run dev`, `npx next dev`, … */
+const STARTS_PLAIN_DEV = /\b(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?dev(?![:\w-])|\bnext\s+dev\b/;
+
+/** What the runbook rule finds wrong in a page; empty when it holds. */
+function violations(mdx: string): string[] {
+  const found: string[] = [];
+  for (const { lang, lines } of fences(mdx)) {
+    const shell = SHELL_LANGS.has(lang);
+    if (shell) {
+      for (const line of lines) {
+        if (/localhost:3000|127\.0\.0\.1:3000|:3000 is free/.test(line)) found.push(`hardcodes the port: ${line}`);
+      }
+    }
+    // Every fence: a `text` fence an agent copies from is as much a step as a bash one.
+    for (const cmd of commands(lines)) {
+      if (shell && STARTS_PLAIN_DEV.test(cmd)) found.push(`starts a dev server without dev:agent: ${cmd}`);
+      for (const part of cmd.split(/&&|\|\||;|\|/)) {
+        if (/\b(?:curl|wget)\b/.test(part) && !/"\$\{?(?:BASE|URL)\b/.test(part)) {
+          found.push(`an HTTP call that does not target "$BASE" (or the deploy/poll "$URL"): ${part.trim()}`);
+        }
+      }
+    }
+  }
+  return found;
 }
 
 describe('agent runbooks start the dev server like the rules files', () => {
-  it.each(AGENT_RUNBOOKS)('%s: no shell step assumes port 3000 or a bare `pnpm dev`', (rel) => {
-    const lines = shellLines(read(rel));
-    expect(lines.length, `${rel} has shell blocks`).toBeGreaterThan(0);
-    for (const line of lines) {
-      expect(line, `${rel}: an agent step hardcodes the port`).not.toMatch(/localhost:3000|127\.0\.0\.1:3000|:3000 is free/);
-      // `pnpm dev`, `pnpm dev &` — but not `pnpm dev:agent`.
-      expect(line, `${rel}: an agent step starts \`pnpm dev\` instead of dev:agent`).not.toMatch(/\bpnpm dev(?![:\w-])/);
-      if (/\bcurl\b/.test(line)) {
-        expect(line, `${rel}: a curl that does not target $BASE (or the deploy/poll $URL)`).toMatch(/"\$(BASE|URL)\b/);
-      }
-    }
+  it.each(AGENT_RUNBOOKS)('%s: no step assumes port 3000, starts a plain dev server, or calls past $BASE', (rel) => {
+    const page = read(rel);
+    expect(shellLines(page).length, `${rel} has shell blocks`).toBeGreaterThan(0);
+    expect(violations(page), rel).toEqual([]);
+  });
+
+  it('the runbook rule catches every way a step can go wrong, and passes the right ones', () => {
+    // Guards violations(): a rule that never fires would pass the pages vacuously.
+    const fence = (lang: string, body: string) => `Intro.\n\n   \`\`\`${lang}\n${body}\n   \`\`\`\n`;
+    const BAD: Record<string, string> = {
+      'bare pnpm dev': fence('bash', 'pnpm dev &'),
+      'pnpm run dev': fence('bash', 'pnpm run dev &'),
+      'npm run dev': fence('sh', 'npm run dev'),
+      'npx next dev': fence('bash', 'npx next dev &'),
+      'yarn dev in a zsh fence': fence('zsh', 'yarn dev'),
+      'port 3000 in a comment': fence('bash', '# the server is on localhost:3000'),
+      'curl in a text fence': fence('text', 'curl -s localhost:3000/en'),
+      wget: fence('bash', 'wget -qO- http://localhost:3001/en'),
+      '$BASE only in the comment': fence('bash', 'curl -s http://localhost:3001/  # not "$BASE"'),
+      'second curl of a pipeline': fence('bash', 'curl -s "$BASE/en" | curl -s http://localhost:3001/'),
+      'continued curl without $BASE': fence('bash', 'curl -s -X POST \\\n  -H "Accept: */*" \\\n  http://localhost:3001/api'),
+    };
+    for (const [name, mdx] of Object.entries(BAD)) expect(violations(mdx), name).not.toEqual([]);
+    const GOOD: Record<string, string> = {
+      'pnpm dev:agent': fence('bash', 'pnpm dev:agent > /tmp/cartwright-dev.log 2>&1 &'),
+      '"next dev" in a comment': fence('bash', 'SERVER_PID=$(cat .cartwright/dev-pid)  # the next dev an earlier call started'),
+      'continued curl, $BASE on the next line': fence('bash', 'curl -s -X POST \\\n  "$BASE/api/v1/tools/features.set" \\\n  -d \'{}\''),
+      'the CLI output quoted in a text fence': fence('text', '  pnpm dev                # http://localhost:3000/en'),
+      'the deploy URL': fence('bash', 'curl -sI "$URL/" | grep -i location'),
+    };
+    for (const [name, mdx] of Object.entries(GOOD)) expect(violations(mdx), name).toEqual([]);
   });
 
   it('the quick start never gives a port-3000 URL as a fact, anywhere on the page', () => {
@@ -90,7 +163,11 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'kill -0 "$SERVER_PID" 2>/dev/null || break',
       'URL=$(cat .cartwright/dev-url 2>/dev/null) &&',
       `[ "$(curl -sL -m 60 -o /dev/null -w '%{http_code}' "$URL")" = 200 ] && break`,
+      // Paced: without it the 90 tries are spent in under a second on a server that answers no-200 at once.
+      'sleep 2',
       'done',
+      // Read after the loop, so it is the URL the server that answered wrote.
+      "BASE=$(sed -E 's#^(https?://[^/]+).*#\\1#' .cartwright/dev-url 2>/dev/null)",
     ];
     let at = -1;
     for (const stmt of ENGINE_BLOCK) {
@@ -101,6 +178,26 @@ describe('agent runbooks start the dev server like the rules files', () => {
     const define = shell.indexOf("BASE=$(sed -E 's#^(https?://[^/]+).*#\\1#' .cartwright/dev-url");
     expect(define, 'BASE is derived from .cartwright/dev-url').toBeGreaterThan(-1);
     expect(define, 'BASE is defined before the first step uses it').toBeLessThan(shell.indexOf('"$BASE'));
+  });
+
+  it.each(AGENT_RUNBOOKS)('%s: before its first "$BASE", the page defines it or sends the reader to the block that does', (rel) => {
+    // plain-website has no start block of its own: one comment in its verify fence says to run the
+    // quick start's, and that is what sets $BASE. Without it, the next line curls an empty "$BASE/".
+    const page = read(rel);
+    const first = page.indexOf('"$BASE');
+    expect(first, `${rel} uses $BASE`).toBeGreaterThan(-1);
+    // Close the fence the first use sits in, so its lines above that use count too.
+    const shellBefore = shellLines(`${page.slice(0, first)}\n${'`'.repeat(3)}`).join('\n');
+    expect(shellBefore, `${rel}: nothing defines $BASE, or points at the block that does, before its first use`).toMatch(
+      /^\s*BASE=\$\(sed -E .* \.cartwright\/dev-url|^\s*#.*"Start the dev server" block.*sets \$BASE/m,
+    );
+  });
+
+  it('the start block the other runbooks point at is where they say it is', () => {
+    const quickStart = read(QUICK_START);
+    expect(quickStart, 'the heading behind #start-the-dev-server-both-paths').toMatch(/^## Start the dev server \(both paths\)$/m);
+    const plain = read('content/docs/getting-started/plain-website.mdx');
+    expect(plain).toContain('](/docs/getting-started/ai-quick-start#start-the-dev-server-both-paths)');
   });
 
   it('the plain-website guide tells a person that `pnpm dev` serves on the port it prints, beside the quoted localhost:3000', () => {
