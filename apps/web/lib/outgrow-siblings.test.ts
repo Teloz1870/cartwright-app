@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { NOT_A_FIT } from './when-to-use';
 
 /**
  * The pages beside the plain-website guide agree with its "When you outgrow
@@ -39,17 +40,34 @@ describe('outgrow siblings agree with the plain-website recipe', () => {
 
   it('no surface tells a site owner to copy or carry over brand.config.ts', () => {
     // The recipe's step 3: merge your values into the new file, do not overwrite it.
-    const copyOver = /(?:copy|carry over|carry across)[^.]{0,40}`?brand\.config\.ts`?[^.]{0,40}(?:across|over)?/i;
-    for (const path of [
-      'content/docs/getting-started/ai-quick-start.mdx',
-      'content/docs/getting-started/choose-your-path.mdx',
-      'lib/mcp-tools.ts',
-      'lib/when-to-use.ts',
-    ]) {
-      const src = read(path);
-      const hit = copyOver.exec(src);
-      expect(hit?.[0] ?? null, path).toBeNull();
-    }
+    // A verb that takes the file itself as its object — "copy `brand.config.ts`",
+    // "carry `brand.config.ts` + your pack across", "carry over brand.config.ts" —
+    // not "merge your values into its brand.config.ts". Every docs page and both
+    // agent-facing copies (NOT_A_FIT in when-to-use.ts reaches llms.txt and MCP).
+    const copyOver = /\b(?:copy|carry|bring)(?:\s+(?:over|across))?\s+(?:your\s+|the\s+)?`?brand\.config\.ts/i;
+    const sources = [
+      ...mdxFiles(join(WEB, 'content/docs')).map((p) => [p, readFileSync(p, 'utf8')] as const),
+      ['lib/when-to-use.ts', read('lib/when-to-use.ts')] as const,
+      ['lib/mcp-tools.ts', read('lib/mcp-tools.ts')] as const,
+    ];
+    expect(sources.length).toBeGreaterThan(50);
+    for (const [path, src] of sources) expect(copyOver.exec(src)?.[0] ?? null, path).toBeNull();
+    expect(NOT_A_FIT.join('\n')).toContain(RECIPE);
+  });
+
+  it('a site owner who wants a shop later is sent to --profile full, as the recipe says', () => {
+    // The recipe's step 1: the no-flag default profile scaffolds website-corporate
+    // (no cart); a shop is `--profile full`. A sibling that offers "a shop later"
+    // must not send that reader to the bare default profile.
+    expect(read('content/docs/getting-started/plain-website.mdx')).toMatch(
+      /Going to be a shop\? Use `--profile full`/,
+    );
+    expect(read('content/docs/getting-started/ai-quick-start.mdx')).toMatch(
+      /a shop or an agent tool surface later\?[^\n]*scaffold the default profile next to this one \(`--profile full` if it is going to be a shop\)/,
+    );
+    expect(read('lib/mcp-tools.ts')).toMatch(
+      /or a shop later, scaffold the default profile next to the site \(--profile full for a shop\)/,
+    );
   });
 
   it('choose-your-path and ai-quick-start point at the recipe and say merge', () => {

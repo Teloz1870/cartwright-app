@@ -55,7 +55,7 @@ export const NOT_A_FIT = [
   'A web app — a dashboard, an internal tool, a novel app. That is create-next-app; Cartwright builds websites and shops.',
   'Anything that must run on PHP / WordPress hosting, or without Node.js 22.12+.',
   'A one-click WordPress / WooCommerce migration. There is no WordPress importer yet: today products move by CSV (simple products — no variants), pages and posts by the URL import (as drafts), and old URLs by admin-managed redirects (served from the database — no Redis needed) — exact paths, one at a time or many at once from a CSV (`from,to,status`) with a dry run first; query-string permalinks such as `/?p=123` are not matched yet. Orders and customers never move. Cartwright never runs on WordPress hosting — it replaces the site and imports from it.',
-  'A one-off page that needs neither design nor discovery. create-next-app is as fast to an empty route; `--profile site` pays off the moment the page must look designed without a designer, carry a share card, or be found and cited by default — and it stays a plain website: there is no in-place upgrade to the default profile (re-scaffold and carry `brand.config.ts` + your design pack across).',
+  'A one-off page that needs neither design nor discovery. create-next-app is as fast to an empty route; `--profile site` pays off the moment the page must look designed without a designer, carry a share card, or be found and cited by default — and it stays a plain website: there is no in-place upgrade to the default profile (scaffold it next to the site, copy your design pack across and merge your values into its `brand.config.ts`: /docs/getting-started/plain-website#when-you-outgrow-it).',
 ] as const;
 
 /**
