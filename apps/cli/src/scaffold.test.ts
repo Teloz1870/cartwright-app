@@ -598,6 +598,28 @@ describe("patchFooterGithubUrlGate", () => {
     expect(src.split(")}")).toHaveLength(2);
   });
 
+  it("leaves an engine that gates the link itself (v0.69.1+) unchanged, with no warning", () => {
+    const native = [
+      `  const githubHref = footerGithubHref(brand.footer.githubUrl);`,
+      `            {githubHref && (`,
+      `              <p>`,
+      `                <a href={githubHref} target="_blank" rel="noopener noreferrer">GitHub Profile</a>`,
+      `              </p>`,
+      `            )}`,
+    ].join("\n");
+    const { src, warnings } = patchFooterGithubUrlGate(native);
+    expect(warnings).toEqual([]);
+    expect(src).toBe(native);
+  });
+
+  it("still warns when the engine computes the href but nothing gates the block (drift)", () => {
+    const ungated = `  const githubHref = footerGithubHref(brand.footer.githubUrl);\n<p>\n  <a href={githubHref}>GitHub</a>\n</p>\n`;
+    const { src, warnings } = patchFooterGithubUrlGate(ungated);
+    expect(src).toBe(ungated);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("anchor not found");
+  });
+
   it("warns + skips on pre-v0.36.0 templates (hardcoded href, no config anchor)", () => {
     const legacy = `<p>\n  <a href="https://github.com/Teloz1870">GitHub</a>\n</p>\n`;
     const { src, warnings } = patchFooterGithubUrlGate(legacy);

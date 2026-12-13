@@ -38,6 +38,28 @@ type Release = {
 // FALLBACK_ENGINE_VERSION (lib/engine.ts), which the template-bump PR moves.
 const RELEASES: Release[] = [
   {
+    engine: 'v0.69.1',
+    date: 'December 2026',
+    title: 'A security patch for self-hosted shops: password login is throttled by an address the client cannot set',
+    description: (
+      <>
+        A security patch for self-hosted shops (CW-2026-018, low) — <strong>upgrade</strong> if you host your shop
+        yourself; on Vercel nothing changes in effect. No schema change: no <code>pnpm db:push</code> is needed, and no
+        new environment variable. A self-hosted shop behind a proxy that overwrites <code>X-Forwarded-For</code> and does
+        not yet set <code>CARTWRIGHT_TRUST_PROXY_IP_HEADERS=true</code> loses password login&rsquo;s per-client limit
+        with this release until it sets the variable; set it only behind such a proxy. A shop on Vercel, self-hosted with
+        the variable already set, or self-hosted with no such proxy in front has nothing to do.
+      </>
+    ),
+    icon: <ShieldCheck className="w-5 h-5 text-cw-terracotta" />,
+    features: [
+      'Password login is throttled by an address the client cannot set (CW-2026-018, low) — the per-client login limit read X-Forwarded-For, X-Real-IP and CF-Connecting-IP straight from the request, while magic link, sign-up and the API-key limiter read them through trustedClientIp. On a self-hosted server without CARTWRIGHT_TRUST_PROXY_IP_HEADERS, unless a proxy in front overwrote X-Forwarded-For, a client could send a new address with each attempt and get a fresh limit each time. The login limit now uses trustedClientIp too. On Vercel, and self-hosted with the variable set, nothing changes in effect. Self-hosted without it, password login now has no per-client limit, as magic link and sign-up already had none there — only the per-account one (5 attempts, then one per 30 seconds), which is unchanged everywhere.',
+      'A store that still has Claude Opus 4.5 saved gets a dated warning under the AI model field: Anthropic retires it on 22 Jan 2027 and recommends claude-opus-5-5, and after that day the error names claude-opus-5-5. The admin list no longer offers Opus 4.5, and the saved model is never changed for you. Its AI usage cost is now shown at Anthropic’s list price, $5 / $25 per million input / output tokens, instead of three times too high.',
+      'With altTextAi on (off by default), AI alt text fills only the fields an image has empty, so text from a WooCommerce import, a SitePack restore or the owner’s own edits is kept. To get fresh AI text for a field, clear it in /admin/media, save, and press Re-run AI.',
+      'A store that leaves footer.githubUrl empty no longer shows an empty “GitHub Profile” link in its footer. Cancelling and refunding a payment now go through the payment provider contract; Stripe is still the one provider and makes exactly the same calls, so nothing changes for a shop.',
+    ],
+  },
+  {
     engine: 'v0.69.0',
     date: 'December 2026',
     title: 'The WooCommerce importer writes, refunds are booked as Stripe answers, and discount limits hold when storefront checkouts race',
