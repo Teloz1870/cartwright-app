@@ -167,6 +167,105 @@ describe('bump-branch-guard.sh', { timeout: 30_000 }, () => {
     expect(res.status).not.toBe(0);
     expect(res.stdout).not.toContain('decision=proceed');
   });
+
+  it('fails closed when git log fails, instead of reading an empty history as "only the bump"', () => {
+    const { work, origin } = setup();
+    botBranch(work);
+    commit(work, 'CHANGELOG.md', 'docs(changelog): hand commit');
+    git(work, ['push', '-q', 'origin', BRANCH]);
+    const runner = tmp('cw-guard-runner-');
+    execFileSync('git', ['clone', '-q', origin, runner]);
+    // A git on PATH that fails `log` (a corrupt object, a failed promisor
+    // fetch) and passes everything else to the real git.
+    const realGit = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const shim = tmp('cw-guard-shim-');
+    writeFileSync(
+      join(shim, 'git'),
+      `#!/usr/bin/env bash\nif [ "$1" = "log" ]; then echo "fatal: simulated" >&2; exit 128; fi\nexec "${realGit}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const res = spawnSync('bash', [SCRIPT, BRANCH, 'main', SUBJECT], {
+      cwd: runner,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${shim}:${process.env.PATH}` },
+    });
+    expect(res.status).not.toBe(0);
+    expect(res.stdout).not.toContain('decision=proceed');
+  });
+});
+
+/**
+ * Runs the "Say why the bot branch was left alone" step's own bash, the way
+ * Actions runs it (`bash -eo pipefail`), against a fake `gh`. `pr view`
+ * prints the comment bodies and then a long thread (1 MB), like a busy PR.
+ */
+function sayStep(opts: { comments: string; viewFails?: boolean }): { status: number | null; posted: string } {
+  const start = WORKFLOW.indexOf('      - name: Say why the bot branch was left alone\n');
+  const end = WORKFLOW.indexOf('\n      - ', start + 1);
+  const stepText = WORKFLOW.slice(start, end);
+  const body = stepText.slice(stepText.indexOf('        run: |\n') + '        run: |\n'.length);
+  const script = body
+    .split('\n')
+    .map((l) => (l.startsWith('          ') ? l.slice(10) : l.trim()))
+    .join('\n');
+  const dir = tmp('cw-say-');
+  const log = join(dir, 'posted.log');
+  writeFileSync(log, '');
+  writeFileSync(join(dir, 'step.sh'), script);
+  writeFileSync(
+    join(dir, 'gh'),
+    [
+      '#!/usr/bin/env bash',
+      'case "$1 $2" in',
+      '  "pr list") echo 42 ;;',
+      '  "pr view")',
+      '    if [ -n "${FAKE_VIEW_FAILS:-}" ]; then echo "HTTP 502" >&2; exit 1; fi',
+      "    printf '%s\\n' \"$FAKE_COMMENTS\"",
+      "    head -c 1048576 /dev/zero | tr '\\0' 'x' ;;",
+      '  "pr comment") echo "$*" >> "$FAKE_LOG" ;;',
+      '  *) exit 3 ;;',
+      'esac',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  );
+  const res = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', join(dir, 'step.sh')], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH}`,
+      GH_TOKEN: 'test',
+      GITHUB_REPOSITORY: 'owner/repo',
+      BRANCH,
+      HEAD_SHA: 'abc1234def',
+      REASON: 'carries 1 commit(s)',
+      FAKE_COMMENTS: opts.comments,
+      FAKE_VIEW_FAILS: opts.viewFails ? '1' : '',
+      FAKE_LOG: log,
+    },
+  });
+  return { status: res.status, posted: readFileSync(log, 'utf8') };
+}
+
+describe('"Say why the bot branch was left alone" step', { timeout: 30_000 }, () => {
+  it('posts no second note when the marker for this head is already on a long thread', () => {
+    const res = sayStep({ comments: '<!-- bump-template-ref:kept:abc1234def -->\nleft alone' });
+    expect(res.status).toBe(0);
+    expect(res.posted).toBe('');
+  });
+
+  it('posts the note once when this head has none yet', () => {
+    const res = sayStep({ comments: '<!-- bump-template-ref:kept:0000000 -->\nolder head' });
+    expect(res.status).toBe(0);
+    expect(res.posted.match(/pr comment 42/g)).toHaveLength(1);
+    expect(res.posted).toContain('<!-- bump-template-ref:kept:abc1234def -->');
+  });
+
+  it('fails the step, without posting, when reading the comments fails', () => {
+    const res = sayStep({ comments: '', viewFails: true });
+    expect(res.status).not.toBe(0);
+    expect(res.posted).toBe('');
+  });
 });
 
 describe('bump-template-ref.yml wiring', () => {
@@ -201,6 +300,7 @@ describe('bump-template-ref.yml wiring', () => {
     const say = step('Say why the bot branch was left alone');
     expect(say).toContain("if: steps.guard.outputs.decision == 'keep'");
     expect(say).toContain('MARKER="<!-- bump-template-ref:kept:$HEAD_SHA -->"');
-    expect(say).toMatch(/grep -qF "\$MARKER"/);
+    // Behaviour (long thread, failing gh) is run for real in the describe above.
+    expect(say).toContain('[[ "$COMMENTS" == *"$MARKER"* ]]');
   });
 });

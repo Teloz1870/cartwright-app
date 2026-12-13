@@ -59,6 +59,11 @@ git fetch --quiet --no-tags origin \
 HEAD_SHA=$(git rev-parse "refs/remotes/origin/$BRANCH")
 echo "head=$HEAD_SHA"
 
+# Read the history into a variable first: a `done < <(git log …)` would drop
+# git log's exit status, and a failed log would read as an empty branch and
+# give decision=proceed. As an assignment, set -e stops the script here.
+LOG=$(git log --format='%H%x09%P%x09%ce%x09%s' "refs/remotes/origin/$BASE..refs/remotes/origin/$BRANCH")
+
 OWN=0
 FOREIGN=0
 FIRST_FOREIGN=""
@@ -72,7 +77,7 @@ while IFS=$'\t' read -r SHA PARENTS CEMAIL SUBJ; do
     FOREIGN=$((FOREIGN + 1))
     [ -n "$FIRST_FOREIGN" ] || FIRST_FOREIGN="$SHA"
   fi
-done < <(git log --format='%H%x09%P%x09%ce%x09%s' "refs/remotes/origin/$BASE..refs/remotes/origin/$BRANCH")
+done <<< "$LOG"
 
 if [ "$FOREIGN" -gt 0 ]; then
   echo "decision=keep"

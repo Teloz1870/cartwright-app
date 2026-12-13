@@ -116,7 +116,11 @@ jobs:
           fi
           # Once per branch head: the schedule runs daily, the comment must not.
           MARKER="<!-- bump-template-ref:kept:$HEAD_SHA -->"
-          if gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json comments --jq '.comments[].body' | grep -qF "$MARKER"; then
+          # Captured, not piped into `grep -q`: grep exiting at the first match
+          # kills gh with SIGPIPE on a long thread, and under pipefail that reads
+          # as "no marker" — a duplicate note. A failing gh now fails the step.
+          COMMENTS=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json comments --jq '.comments[].body')
+          if [[ "$COMMENTS" == *"$MARKER"* ]]; then
             echo "PR #$PR already has the note for $HEAD_SHA"
             exit 0
           fi
