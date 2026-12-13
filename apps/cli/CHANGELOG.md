@@ -1,5 +1,12 @@
 # create-cartwright
 
+## 2.9.23
+
+### Patch Changes
+
+- e2d3e65: Scaffolding engine v0.69.1 or later no longer prints a "footer GitHub block … anchor not found" warning: the engine now hides the GitHub link itself when `footer.githubUrl` is empty, so there is nothing for the CLI to patch.
+- e2d3e65: Bump default template ref to v0.69.1 (was v0.69.0).
+
 ## 2.9.22
 
 ### Patch Changes
