@@ -21,6 +21,15 @@ name: Bump template ref
 #      open a PR via peter-evans/create-pull-request. Merging that PR triggers
 #      the existing Release workflow which publishes a new patch to npm.
 #   4. If equal: log "no bump needed" and exit cleanly.
+#
+# It never destroys work on an existing bot branch. create-pull-request
+# force-pushes its branch whenever it runs, and the daily schedule re-runs the
+# bump for as long as the bump PR is open — on 2026-12-10 that replaced two
+# hand-written commits on bot/template-v0.69.0 with a fresh bump. So before any
+# bump step, .github/scripts/bump-branch-guard.sh looks at the branch: holding
+# only the bot's own bump commit it may be rewritten; holding anything else
+# (a hand commit, a merge, an amended bump) the run changes nothing and says so
+# once on the open PR.
 
 on:
   repository_dispatch:
@@ -42,6 +51,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The branch guard compares the bot branch with the base commit by
+          # commit; a shallow clone could hide hand commits under the bot's.
+          fetch-depth: 0
 
       - name: Resolve latest template tag
         id: resolve
@@ -73,8 +86,47 @@ jobs:
             echo "→ bumping DEFAULT_REF: $CURRENT → $LATEST"
           fi
 
-      - name: Patch DEFAULT_REF
+      - name: Guard an existing bot branch
+        id: guard
         if: steps.resolve.outputs.skip != 'true'
+        env:
+          LATEST: ${{ steps.resolve.outputs.latest }}
+          BASE: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # The subject must match commit-message in "Open PR" below.
+          bash .github/scripts/bump-branch-guard.sh \
+            "bot/template-$LATEST" "$BASE" "chore(cli): bump template ref → $LATEST" \
+            | tee -a "$GITHUB_OUTPUT"
+
+      - name: Say why the bot branch was left alone
+        if: steps.guard.outputs.decision == 'keep'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: bot/template-${{ steps.resolve.outputs.latest }}
+          HEAD_SHA: ${{ steps.guard.outputs.head }}
+          REASON: ${{ steps.guard.outputs.reason }}
+        run: |
+          set -euo pipefail
+          echo "::notice::$REASON"
+          PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -z "$PR" ]; then
+            echo "no open PR for $BRANCH — nothing to comment on"
+            exit 0
+          fi
+          # Once per branch head: the schedule runs daily, the comment must not.
+          MARKER="<!-- bump-template-ref:kept:$HEAD_SHA -->"
+          if gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json comments --jq '.comments[].body' | grep -qF "$MARKER"; then
+            echo "PR #$PR already has the note for $HEAD_SHA"
+            exit 0
+          fi
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$MARKER
+          \`bump-template-ref\` ran again and left \`$BRANCH\` as it is (head \`${HEAD_SHA:0:7}\`): it carries commits that are not the bot's own bump, and rewriting the branch would delete them.
+
+          If the bump itself needs redoing, do it by hand on this branch, or delete the branch and let the next run open a fresh PR."
+
+      - name: Patch DEFAULT_REF
+        if: steps.resolve.outputs.skip != 'true' && steps.guard.outputs.decision == 'proceed'
         env:
           LATEST: ${{ steps.resolve.outputs.latest }}
         run: |
@@ -101,7 +153,7 @@ jobs:
           grep -q "export const FALLBACK_ENGINE_VERSION = '${BARE}';" apps/web/lib/engine.ts
 
       - name: Add changeset
-        if: steps.resolve.outputs.skip != 'true'
+        if: steps.resolve.outputs.skip != 'true' && steps.guard.outputs.decision == 'proceed'
         env:
           LATEST: ${{ steps.resolve.outputs.latest }}
           CURRENT: ${{ steps.resolve.outputs.current }}
@@ -118,7 +170,7 @@ jobs:
           EOF
 
       - name: Open PR
-        if: steps.resolve.outputs.skip != 'true'
+        if: steps.resolve.outputs.skip != 'true' && steps.guard.outputs.decision == 'proceed'
         uses: peter-evans/create-pull-request@c5a7806660adbe173f04e3e038b0ccdcd758773c # v6.1.0
         with:
           branch: bot/template-${{ steps.resolve.outputs.latest }}
@@ -140,6 +192,8 @@ jobs:
             .changeset/template-bump-*.md
 
       - name: Summary
+        env:
+          GUARD_REASON: ${{ steps.guard.outputs.reason }}
         run: |
           {
             if [ "${{ steps.resolve.outputs.skip }}" = "true" ]; then
@@ -148,6 +202,11 @@ jobs:
               echo "- DEFAULT_REF: \`${{ steps.resolve.outputs.current }}\`"
               echo "- Latest template tag: \`${{ steps.resolve.outputs.latest }}\`"
               echo "- Status: in sync ✓"
+            elif [ "${{ steps.guard.outputs.decision }}" = "keep" ]; then
+              echo "### Bot branch left alone"
+              echo ""
+              echo "- Branch: \`bot/template-${{ steps.resolve.outputs.latest }}\`"
+              echo "- Why: $GUARD_REASON"
             else
               echo "### Opened bump PR"
               echo ""
