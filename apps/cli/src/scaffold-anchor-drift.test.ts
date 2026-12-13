@@ -146,7 +146,13 @@ describe(`scaffold anchors vs the real template @ ${DEFAULT_REF}`, () => {
     const src = templateFile(ctx, "components/Footer.tsx");
     const result = patchFooterGithubUrlGate(src);
     expectNoWarnings("patchFooterGithubUrlGate", result);
-    expect(result.src).toContain("{brand.footer.githubUrl && (");
+    // v0.69.1+ gates the link in the engine (footerGithubHref); older refs get the CLI's gate.
+    if (/footerGithubHref\(/.test(src)) {
+      expect(result.src).toBe(src);
+      expect(src).toMatch(/\{\s*githubHref\s*&&\s*\(/);
+    } else {
+      expect(result.src).toContain("{brand.footer.githubUrl && (");
+    }
   });
 
   it("swaps the Teloz logo mark and leaves a Cartwright favicon palette", (ctx) => {

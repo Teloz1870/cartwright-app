@@ -841,8 +841,17 @@ export function patchBrandConfigLegalName(original: string, storeName: string): 
  * Fail-soft: pre-v0.36.0 templates hardcode the href (no
  * `{brand.footer.githubUrl}` anchor) — their link is already stripped by
  * patchFooterContent, so warn + skip is correct there too.
+ *
+ * Engine v0.69.1 and later gate the block themselves
+ * (`const githubHref = footerGithubHref(brand.footer.githubUrl)` …
+ * `{githubHref && (`, lib/footer-github.ts): an empty or non-URL value renders
+ * nothing. There is nothing to patch, so return the file unchanged and quietly —
+ * a drift warning there would tell the customer something is wrong when it is not.
  */
 export function patchFooterGithubUrlGate(original: string): PatchResult {
+  if (/footerGithubHref\(\s*brand\.footer\.githubUrl\s*\)/.test(original) && /\{\s*githubHref\s*&&\s*\(/.test(original)) {
+    return { src: original, warnings: [] };
+  }
   const re =
     /\n(\s*)(<p>\s*<a href=\{brand\.footer\.githubUrl\}[\s\S]*?<\/a>\s*<\/p>)/;
   if (!re.test(original)) {
