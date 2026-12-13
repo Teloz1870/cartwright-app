@@ -28,6 +28,26 @@ jobs:
             echo "::error::Pin every action above to a full 40-character commit SHA, with the tag as a comment."
             exit 1
           fi
+      # Workflows were the one kind of code here nothing read before it ran:
+      # a typo in a step id or an output name makes an `if:` silently false,
+      # and the bump workflows only show it on their next schedule. actionlint
+      # checks syntax, expressions, contexts, step outputs, cron and runner
+      # labels. It is a release binary whose SHA-256 is written here and checked
+      # before it runs — no third-party action, so no ref anyone can move.
+      # shellcheck/pyflakes are off: the runner image's shellcheck is unpinned,
+      # so its findings would change under us (follow-up: a pinned shellcheck).
+      - name: actionlint
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -euo pipefail
+          TARBALL="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$TARBALL" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$TARBALL"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$TARBALL" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$TARBALL" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color -shellcheck= -pyflakes=
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:

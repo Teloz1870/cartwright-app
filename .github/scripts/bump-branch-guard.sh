@@ -20,6 +20,9 @@
 #   branch exists) `head=<sha>` to stdout — one key=value per line, ready to
 #   append to $GITHUB_OUTPUT. Any error exits non-zero, which fails the job
 #   before anything is pushed: when in doubt, nothing is overwritten.
+#   On `proceed` it also installs a pre-push hook in this clone that lets a
+#   later push touch the branch only while it still holds the judged commit
+#   (see pin_lease below and bump-branch-pre-push.sh).
 #
 # A bot commit is recognised by all three of: exactly one parent, the subject
 # the workflow commits with, and the GitHub Actions bot as COMMITTER. The
@@ -39,11 +42,31 @@ if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
   exit 1
 fi
 
+# Every `proceed` is a promise about ONE commit: the one judged here (or "no
+# branch"). pin_lease makes the later push keep it — create-pull-request's own
+# --force-with-lease is checked against a fetch it makes after this script
+# ran, so on its own it would write over a commit pushed in between. The hook
+# runs bump-branch-pre-push.sh, which refuses unless the remote still holds
+# exactly this commit (BOT-BRANCH-RACE).
+pin_lease() {
+  local expect="$1" hooks
+  hooks="$(git rev-parse --absolute-git-dir)/bump-template-ref-hooks"
+  mkdir -p "$hooks"
+  printf '#!/usr/bin/env bash\nexec bash %q "$@"\n' "$SCRIPT_DIR/bump-branch-pre-push.sh" > "$hooks/pre-push"
+  chmod 755 "$hooks/pre-push"
+  git config --local bump.leaseRef "refs/heads/$BRANCH"
+  git config --local bump.leaseSha "$expect"
+  git config --local core.hooksPath "$hooks"
+}
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 set +e
 git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" >/dev/null
 LS=$?
 set -e
 if [ "$LS" -eq 2 ]; then
+  # The all-zeros name of this repository's hash format: "must not exist".
+  pin_lease "$(git rev-parse HEAD | tr '0-9a-f' '0')"
   echo "decision=proceed"
   echo "reason=branch $BRANCH does not exist yet"
   exit 0
@@ -83,6 +106,7 @@ if [ "$FOREIGN" -gt 0 ]; then
   echo "decision=keep"
   echo "reason=$BRANCH carries $FOREIGN commit(s) that are not the bot's own bump (e.g. ${FIRST_FOREIGN:0:7}); leaving it alone"
 else
+  pin_lease "$HEAD_SHA"
   echo "decision=proceed"
   echo "reason=$BRANCH holds only the bot's own bump commit(s) ($OWN)"
 fi
