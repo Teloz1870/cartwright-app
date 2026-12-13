@@ -17,6 +17,30 @@ const WEB = join(__dirname, '..');
 const CLI = join(__dirname, '..', '..', 'cli');
 const page = readFileSync(join(WEB, 'content/docs/getting-started/plain-website.mdx'), 'utf8');
 
+/**
+ * The design packs a `site` scaffold can carry, per manifest module. Authority:
+ * the engine's `scaffold/manifest.json` on origin/main (6d6b591b, 2026-12-13):
+ * module `core` claims these `designs/<slug>` folders, and module
+ * `google-fonts` (no dependencies, so `--profile site --with google-fonts`
+ * resolves it — apps/cli/src/materializer.ts resolveProfileModules) claims the
+ * second list. The app repo has no copy of the manifest; move this table when
+ * the engine moves a pack between modules.
+ */
+const SITE_PACKS = {
+  core: ['aurora-site', 'blank', 'corporate-baseline', 'jungle', 'saas-dark', 'stack', 'studio'],
+  'google-fonts': [
+    'aerospace',
+    'brutalist',
+    'drive',
+    'editorial-ink',
+    'fable',
+    'flux',
+    'meridian',
+    'nocturne',
+    'stillwater',
+  ],
+} as const;
+
 function section(src: string, heading: string): string {
   const start = src.indexOf(`## ${heading}\n`);
   expect(start, `no "## ${heading}" heading`).toBeGreaterThanOrEqual(0);
@@ -71,17 +95,37 @@ describe('plain-website guide: "When you outgrow it" carries the engine recipe',
     expect(outgrow).toMatch(/first-run welcome page instead of yours/);
   });
 
-  it('every pack it says light lacks is in the CLI’s light prune list', () => {
-    const named = /((?:`[a-z0-9-]+`(?:, | and )?)+) ship in `site` but not in `light`/.exec(outgrow);
-    expect(named, 'the sentence naming the packs light prunes').not.toBeNull();
-    const slugs = [...named![1].matchAll(/`([a-z0-9-]+)`/g)].map((m) => m[1]);
-    expect(slugs).toEqual(['saas-dark', 'corporate-baseline', 'stack']);
+  it('names exactly the site packs light prunes: site packs ∩ the CLI’s light prune list', () => {
+    // A subset check let the page name three packs while a `--with google-fonts`
+    // site carries five more that light prunes (APP-OUTGROW-SIBLINGS). The
+    // expectation is now computed: what a site scaffold can carry, intersected
+    // with LIGHT_PRUNED_DESIGNS, per manifest module.
+    const slugsIn = (re: RegExp, what: string) => {
+      const m = re.exec(outgrow);
+      expect(m, what).not.toBeNull();
+      return [...m![1].matchAll(/`([a-z0-9-]+)`/g)].map((x) => x[1]);
+    };
+    const alwaysNamed = slugsIn(
+      /((?:`[a-z0-9-]+`(?:, | and )?)+) ship in `site` but not in `light`/,
+      'the sentence naming the core site packs light prunes',
+    );
+    const fontsNamed = slugsIn(
+      /so do ((?:`[a-z0-9-]+`(?:, | and )?)+) in a site scaffolded `--with google-fonts`/,
+      'the clause naming the google-fonts site packs light prunes',
+    );
 
     const src = readFileSync(join(CLI, 'src/profile-light.ts'), 'utf8');
     const block = /export const LIGHT_PRUNED_DESIGNS[^=]*=\s*\[([\s\S]*?)\n\];/.exec(src);
     expect(block, 'LIGHT_PRUNED_DESIGNS in apps/cli/src/profile-light.ts').not.toBeNull();
-    const pruned = [...block![1].matchAll(/slug: "([a-z0-9-]+)"/g)].map((m) => m[1]);
-    for (const slug of slugs) expect(pruned, slug).toContain(slug);
+    const pruned = new Set([...block![1].matchAll(/slug: "([a-z0-9-]+)"/g)].map((m) => m[1]));
+
+    const prunedOf = (packs: readonly string[]) => packs.filter((p) => pruned.has(p)).sort();
+    expect([...alwaysNamed].sort()).toEqual(prunedOf(SITE_PACKS.core));
+    expect([...fontsNamed].sort()).toEqual(prunedOf(SITE_PACKS['google-fonts']));
+    // Guard the guard: both intersections are non-empty today, so an emptied
+    // prune list or site-pack table cannot pass by matching nothing.
+    expect(prunedOf(SITE_PACKS.core).length).toBeGreaterThan(0);
+    expect(prunedOf(SITE_PACKS['google-fonts']).length).toBeGreaterThan(0);
   });
 
   it('`--profile full` starting as a webshop is what the CLI does', () => {

@@ -35,7 +35,7 @@ Three equal freedoms and three generating tools. None of them binds you: an agen
 | **Vercel v0** — text-to-UI, normalised and sanitised into `vibeHtml` | default, full | data in the database | the Vibe Sandbox at `/admin/vibe-sandbox` — [v0 generation](/docs/features/v0-generation) |
 
 <Callout>
-**Files or data is the real difference between the profiles.** A method that produces files works in every profile, `site` included. A method that produces data — a page layout, a mockup, a vibe section — needs the database, so it exists only in the default and full profiles. A pack written for `site` renders unchanged behind the admin later: there is no in-place profile upgrade, but the design carries over.
+**Files or data is the real difference between the profiles.** A method that produces files works in every profile, `site` included. A method that produces data — a page layout, a mockup, a vibe section — needs the database, so it exists only in the default and full profiles. A pack written for `site` moves to the default profile with you, but not by itself: there is no in-place profile upgrade, so you scaffold the new project next to the old one, reinstall the packs `light` does not ship, copy your pack's folder over and merge your values into the new `brand.config.ts` — [When you outgrow it](/docs/getting-started/plain-website#when-you-outgrow-it) has the steps.
 </Callout>
 
 ## 3. Origin — where the content comes from

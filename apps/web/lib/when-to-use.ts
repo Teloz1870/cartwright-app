@@ -118,7 +118,7 @@ export const METHODS: readonly BuildMethod[] = [
     output: 'code',
     entry: 'copy the closest `designs/<slug>/` to `designs/<yours>/`, edit its `design.md`, register it in `designs/index.ts` and `designs/options.ts`',
     summary:
-      'The same contract every shipped pack uses — homepage, chrome, optional page and webshop templates — so a pack written for `site` renders unchanged behind the admin later.',
+      'The same contract every shipped pack uses — homepage, chrome, optional page and webshop templates — so a pack written for `site` moves to the default profile with you: there is no in-place upgrade, you scaffold it next to the site and copy the pack across (steps: /docs/getting-started/plain-website#when-you-outgrow-it).',
     docs: '/docs/designs/writing-your-own',
     docsMention: 'designs/index.ts',
   },

@@ -109,8 +109,11 @@ Hybrid shops (e.g. webshop + a2a) are possible — set the flags individually. T
 The CLI downloads the latest mirror snapshot via `giget`, then runs `patchBrandConfigForTemplate()` (in `apps/cli/src/scaffold.ts`) which applies the per-template defaults. Idempotent — safe to re-run with `--template generic` on an already-generic shop.
 
 ```bash
-# Default (generic) — no flag needed
-npx create-cartwright@latest my-shop
+# No flag: website-corporate under the default light profile (and under --profile site)
+npx create-cartwright@latest my-site
+
+# No flag under --profile full: generic
+npx create-cartwright@latest my-shop --profile full
 
 # Explicit
 npx create-cartwright@latest my-coffee --template coffee

@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+/**
+ * The pages beside the plain-website guide agree with its "When you outgrow
+ * it" recipe (APP-OUTGROW-SIBLINGS, after app#463). Until 2026-12-13 three of
+ * them said the opposite: choose-your-path promised a site pack "renders
+ * unchanged behind the admin later" (false for the packs light prunes),
+ * ai-quick-start said to copy `brand.config.ts` across (the recipe says merge,
+ * never overwrite — the new file carries the seeded admin login), and
+ * industry-templates said the no-flag default is `generic` (the CLI defaults
+ * to `website-corporate` unless `--profile full`). The two agent-facing copies
+ * of the same advice (llms.txt's when-to-use, the docs MCP) said the same.
+ */
+const WEB = join(__dirname, '..');
+const CLI = join(__dirname, '..', '..', 'cli');
+const read = (rel: string) => readFileSync(join(WEB, rel), 'utf8');
+const RECIPE = '/docs/getting-started/plain-website#when-you-outgrow-it';
+
+function mdxFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) return mdxFiles(p);
+    return name.endsWith('.mdx') ? [p] : [];
+  });
+}
+
+describe('outgrow siblings agree with the plain-website recipe', () => {
+  it('no docs page, llms.txt source or MCP answer says a site pack renders unchanged later', () => {
+    const sources = [
+      ...mdxFiles(join(WEB, 'content/docs')).map((p) => [p, readFileSync(p, 'utf8')] as const),
+      ['lib/when-to-use.ts', read('lib/when-to-use.ts')] as const,
+      ['lib/mcp-tools.ts', read('lib/mcp-tools.ts')] as const,
+    ];
+    expect(sources.length).toBeGreaterThan(50);
+    for (const [path, src] of sources) expect(src, path).not.toMatch(/renders unchanged/i);
+  });
+
+  it('no surface tells a site owner to copy or carry over brand.config.ts', () => {
+    // The recipe's step 3: merge your values into the new file, do not overwrite it.
+    const copyOver = /(?:copy|carry over|carry across)[^.]{0,40}`?brand\.config\.ts`?[^.]{0,40}(?:across|over)?/i;
+    for (const path of [
+      'content/docs/getting-started/ai-quick-start.mdx',
+      'content/docs/getting-started/choose-your-path.mdx',
+      'lib/mcp-tools.ts',
+      'lib/when-to-use.ts',
+    ]) {
+      const src = read(path);
+      const hit = copyOver.exec(src);
+      expect(hit?.[0] ?? null, path).toBeNull();
+    }
+  });
+
+  it('choose-your-path and ai-quick-start point at the recipe and say merge', () => {
+    for (const path of [
+      'content/docs/getting-started/choose-your-path.mdx',
+      'content/docs/getting-started/ai-quick-start.mdx',
+    ]) {
+      const src = read(path);
+      expect(src, path).toContain(`](${RECIPE})`);
+      expect(src, path).toMatch(/merge your values into the new[^.]*`brand\.config\.ts`/);
+    }
+    expect(read('content/docs/getting-started/plain-website.mdx')).toContain('\n## When you outgrow it\n');
+  });
+
+  it('the agent-facing copies point at the recipe too', () => {
+    for (const path of ['lib/when-to-use.ts', 'lib/mcp-tools.ts']) {
+      expect(read(path), path).toContain(RECIPE);
+    }
+    expect(read('lib/mcp-tools.ts')).toMatch(/merge your values into its brand\.config\.ts instead of overwriting it/);
+  });
+
+  it('industry-templates states the CLI’s no-flag default per profile', () => {
+    const index = readFileSync(join(CLI, 'src/index.ts'), 'utf8');
+    expect(index).toMatch(/profile === "full" \? "generic" : "website-corporate"/);
+
+    const page = read('content/docs/features/industry-templates.mdx');
+    expect(page).not.toMatch(/Default \(generic\)/);
+    expect(page).toMatch(
+      /# No flag: website-corporate under the default light profile[^\n]*\nnpx create-cartwright@latest my-site\n/,
+    );
+    expect(page).toMatch(/# No flag under --profile full: generic\nnpx create-cartwright@latest my-shop --profile full\n/);
+  });
+});
