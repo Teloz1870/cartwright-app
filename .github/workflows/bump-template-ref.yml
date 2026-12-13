@@ -29,7 +29,11 @@ name: Bump template ref
 # bump step, .github/scripts/bump-branch-guard.sh looks at the branch: holding
 # only the bot's own bump commit it may be rewritten; holding anything else
 # (a hand commit, a merge, an amended bump) the run changes nothing and says so
-# once on the open PR.
+# once on the open PR. The guard's verdict also holds until the push: on
+# `proceed` it installs a pre-push hook (bump-branch-pre-push.sh) that lets
+# create-pull-request write the branch only while it still holds the commit the
+# guard judged, so a hand commit pushed in the seconds between them survives
+# and the run fails instead (BOT-BRANCH-RACE).
 
 on:
   repository_dispatch:
@@ -175,6 +179,9 @@ jobs:
 
       - name: Open PR
         if: steps.resolve.outputs.skip != 'true' && steps.guard.outputs.decision == 'proceed'
+        # It pushes with the git CLI, so the guard's pre-push hook holds it to
+        # the judged commit. Do not add `sign-commits` (v7+): that pushes
+        # through the API, which runs no hook and reopens BOT-BRANCH-RACE.
         uses: peter-evans/create-pull-request@c5a7806660adbe173f04e3e038b0ccdcd758773c # v6.1.0
         with:
           branch: bot/template-${{ steps.resolve.outputs.latest }}

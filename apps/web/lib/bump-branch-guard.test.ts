@@ -82,9 +82,17 @@ function botBranch(work: string): string {
 
 /** Runs the guard the way the workflow does: from a fresh full clone. */
 function guard(origin: string): Record<string, string> {
+  return guardClone(origin).out;
+}
+
+/** The guard's output plus the runner clone it ran in (and left its hook in). */
+function guardClone(origin: string): { runner: string; out: Record<string, string> } {
   const runner = tmp('cw-guard-runner-');
   execFileSync('git', ['clone', '-q', origin, runner]);
-  const out = execFileSync('bash', [SCRIPT, BRANCH, 'main', SUBJECT], { cwd: runner, encoding: 'utf8' });
+  return { runner, out: parse(execFileSync('bash', [SCRIPT, BRANCH, 'main', SUBJECT], { cwd: runner, encoding: 'utf8' })) };
+}
+
+function parse(out: string): Record<string, string> {
   return Object.fromEntries(
     out
       .trim()
@@ -195,6 +203,87 @@ describe('bump-branch-guard.sh', { timeout: 30_000 }, () => {
 });
 
 /**
+ * BOT-BRANCH-RACE: what peter-evans/create-pull-request v6.1.0 does after the
+ * guard, in the guard's clone — fetch the branch again (`tryFetch`), rebuild
+ * it on the base, and push with a bare `--force-with-lease`, which is checked
+ * against that fresh fetch. Run with the clone's own hooks (no
+ * `core.hooksPath=/dev/null` here): the hook the guard installed is the point.
+ */
+function pushLikeTheAction(runner: string, opts: { deleteBranch?: boolean } = {}): { status: number | null; stderr: string } {
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_COMMITTER_NAME: BOT.name, GIT_COMMITTER_EMAIL: BOT.email };
+  const run = (args: string[]) => spawnSync('git', ['-c', 'commit.gpgsign=false', ...args], { cwd: runner, encoding: 'utf8', env });
+  run(['fetch', '-q', '--force', 'origin', `${BRANCH}:refs/remotes/origin/${BRANCH}`]); // fails when absent, as tryFetch allows
+  if (opts.deleteBranch) {
+    const del = run(['push', '--delete', '--force', 'origin', `refs/heads/${BRANCH}`]);
+    return { status: del.status, stderr: del.stderr };
+  }
+  git(runner, ['checkout', '-q', '-B', BRANCH, 'origin/main']);
+  commit(runner, 'refs.ts', SUBJECT, BOT);
+  const res = run(['push', '--force-with-lease', 'origin', `${BRANCH}:refs/heads/${BRANCH}`]);
+  return { status: res.status, stderr: res.stderr };
+}
+
+function originHead(origin: string): string {
+  return git(origin, ['rev-parse', '--verify', '--quiet', `refs/heads/${BRANCH}`]);
+}
+
+describe('the push keeps to the commit the guard judged (BOT-BRANCH-RACE)', { timeout: 30_000 }, () => {
+  it('refuses to write over a hand commit pushed after the guard looked', () => {
+    const { work, origin } = setup();
+    const judged = botBranch(work);
+    const { runner, out } = guardClone(origin);
+    expect(out).toMatchObject({ decision: 'proceed', head: judged });
+    // The window: a person pushes while the workflow patches files.
+    const hand = commit(work, 'CHANGELOG.md', 'docs(changelog): hand commit in the window');
+    git(work, ['push', '-q', 'origin', BRANCH]);
+    const res = pushLikeTheAction(runner);
+    expect(res.status).not.toBe(0);
+    expect(res.stderr).toContain('moved after bump-branch-guard looked');
+    expect(originHead(origin)).toBe(hand);
+  });
+
+  it('still rewrites the branch when it holds the judged bump and nothing else', () => {
+    const { work, origin } = setup();
+    botBranch(work);
+    const { runner } = guardClone(origin);
+    const res = pushLikeTheAction(runner);
+    expect(res.status, res.stderr).toBe(0);
+    expect(originHead(origin)).toBe(git(runner, ['rev-parse', 'HEAD']));
+  });
+
+  it('refuses to create the branch when someone created it after the guard saw none', () => {
+    const { work, origin } = setup();
+    const { runner, out } = guardClone(origin);
+    expect(out.decision).toBe('proceed');
+    git(work, ['checkout', '-q', '-b', BRANCH, 'main']);
+    const hand = commit(work, 'CHANGELOG.md', 'docs: started by hand');
+    git(work, ['push', '-q', 'origin', BRANCH]);
+    const res = pushLikeTheAction(runner);
+    expect(res.status).not.toBe(0);
+    expect(originHead(origin)).toBe(hand);
+  });
+
+  it('creates the branch when it is still absent', () => {
+    const { origin } = setup();
+    const { runner } = guardClone(origin);
+    const res = pushLikeTheAction(runner);
+    expect(res.status, res.stderr).toBe(0);
+    expect(originHead(origin)).toBe(git(runner, ['rev-parse', 'HEAD']));
+  });
+
+  it('refuses the action’s no-diff branch delete once the branch moved', () => {
+    const { work, origin } = setup();
+    botBranch(work);
+    const { runner } = guardClone(origin);
+    const hand = commit(work, 'CHANGELOG.md', 'docs(changelog): hand commit in the window');
+    git(work, ['push', '-q', 'origin', BRANCH]);
+    const res = pushLikeTheAction(runner, { deleteBranch: true });
+    expect(res.status).not.toBe(0);
+    expect(originHead(origin)).toBe(hand);
+  });
+});
+
+/**
  * Runs the "Say why the bot branch was left alone" step's own bash, the way
  * Actions runs it (`bash -eo pipefail`), against a fake `gh`. `pr view`
  * prints the comment bodies and then a long thread (1 MB), like a busy PR.
@@ -294,6 +383,16 @@ describe('bump-template-ref.yml wiring', () => {
     expect(commitMessage).toBe('chore(cli): bump template ref → ${{ steps.resolve.outputs.latest }}');
     expect(step('Guard an existing bot branch')).toContain('"bot/template-$LATEST" "$BASE" "chore(cli): bump template ref → $LATEST"');
     expect(step('Open PR')).toContain('branch: bot/template-${{ steps.resolve.outputs.latest }}');
+  });
+
+  it('pushes through the guard’s clone with the git CLI, where its pre-push hook runs', () => {
+    // A second checkout after the guard would replace the clone and its hook;
+    // `sign-commits` (create-pull-request v7+) pushes through the API, which
+    // runs no hook. Either one reopens BOT-BRANCH-RACE without a failing run.
+    const guardAt = WORKFLOW.indexOf('      - name: Guard an existing bot branch\n');
+    expect(WORKFLOW.indexOf('actions/checkout@', guardAt)).toBe(-1);
+    expect(step('Open PR')).not.toMatch(/^\s+sign-commits:/m);
+    expect(step('Open PR')).toContain('peter-evans/create-pull-request@c5a7806660adbe173f04e3e038b0ccdcd758773c # v6.1.0');
   });
 
   it('comments on the open PR at most once per branch head when it keeps the branch', () => {
