@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { NOT_A_FIT } from './when-to-use';
+import { METHODS, NOT_A_FIT } from './when-to-use';
 
 /**
  * The pages beside the plain-website guide agree with its "When you outgrow
@@ -40,11 +40,22 @@ describe('outgrow siblings agree with the plain-website recipe', () => {
 
   it('no surface tells a site owner to copy or carry over brand.config.ts', () => {
     // The recipe's step 3: merge your values into the new file, do not overwrite it.
-    // A verb that takes the file itself as its object — "copy `brand.config.ts`",
-    // "carry `brand.config.ts` + your pack across", "carry over brand.config.ts" —
-    // not "merge your values into its brand.config.ts". Every docs page and both
+    // A copy verb with the file among its objects, within one clause — "copy
+    // `brand.config.ts`", "carry over the old brand.config.ts", "copy
+    // `designs/<yours>/` and `brand.config.ts` across" — but not "copy your pack
+    // over and merge your values into its brand.config.ts" (a `merge`, an `into`,
+    // a sentence end, `;` or `:` closes the clause). Every docs page and both
     // agent-facing copies (NOT_A_FIT in when-to-use.ts reaches llms.txt and MCP).
-    const copyOver = /\b(?:copy|carry|bring)(?:\s+(?:over|across))?\s+(?:your\s+|the\s+)?`?brand\.config\.ts/i;
+    const copyOver =
+      /\b(?:copy|carry|bring)\b(?:(?!\bmerge\b|\binto\b|\.\s|[;:\n])[\s\S]){0,80}?`?brand\.config\.ts/i;
+    for (const bad of [
+      'copy `brand.config.ts` across',
+      'carry over brand.config.ts',
+      'copy `designs/<yours>/` and `brand.config.ts` across',
+      'copy over the old `brand.config.ts` and your pack',
+    ]) {
+      expect(copyOver.test(bad), bad).toBe(true);
+    }
     const sources = [
       ...mdxFiles(join(WEB, 'content/docs')).map((p) => [p, readFileSync(p, 'utf8')] as const),
       ['lib/when-to-use.ts', read('lib/when-to-use.ts')] as const,
@@ -67,6 +78,28 @@ describe('outgrow siblings agree with the plain-website recipe', () => {
     );
     expect(read('lib/mcp-tools.ts')).toMatch(
       /or a shop later, scaffold the default profile next to the site \(--profile full for a shop\)/,
+    );
+  });
+
+  it('every sibling that says copy your pack across says to reinstall a pack light does not ship first', () => {
+    // The recipe's step 2: saas-dark, corporate-baseline, stack (and the five
+    // google-fonts packs) ship in `site` but not in `light`; a copied folder is
+    // not registered there until `npx create-cartwright design install <slug>`.
+    expect(read('content/docs/getting-started/plain-website.mdx')).toMatch(
+      /Run `npx create-cartwright design install <slug>` in the new project first, then copy your folder over it/,
+    );
+    expect(read('content/docs/getting-started/choose-your-path.mdx')).toMatch(
+      /reinstall the packs `light` does not ship, copy your pack's folder over/,
+    );
+    expect(read('content/docs/getting-started/ai-quick-start.mdx')).toMatch(
+      /reinstall the pack if `light` does not ship it, copy `designs\/<yours>\/` across/,
+    );
+    expect(read('lib/mcp-tools.ts')).toMatch(/reinstall your design pack there if light does not ship it, copy your pack across/);
+    const notAFit = NOT_A_FIT.find((line) => line.includes(RECIPE));
+    expect(notAFit).toMatch(/reinstall your design pack there if `light` does not ship it, copy your pack across/);
+    const ownPack = METHODS.find((m) => m.id === 'own-pack');
+    expect(ownPack?.summary).toMatch(
+      /reinstall any pack `light` does not ship, copy your pack across and add its entries to the new `designs\/index\.ts` and `designs\/options\.ts`/,
     );
   });
 
