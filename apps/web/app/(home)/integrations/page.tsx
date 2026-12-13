@@ -221,7 +221,7 @@ const secondary: Secondary[] = [
     brand: 'phone-inc',
     name: 'Phone.inc',
     category: 'Telephony',
-    pitch: 'Click-to-call widget behind a flag. The /admin/telefon page, token route and webhook are scaffolds that store nothing yet.',
+    pitch: 'Click-to-call widget behind a flag. The webhook verifies the signature Phone.inc sends; it, the /admin/telefon page and the token route are scaffolds that store nothing yet.',
     brandUrl: 'https://phone.inc',
     docsHref: '/docs/features/phone-inc-telephony',
     preview: true,

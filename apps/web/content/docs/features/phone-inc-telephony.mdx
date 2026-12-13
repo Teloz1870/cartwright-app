@@ -7,7 +7,7 @@ description: A click-to-call widget behind the phoneWidget flag, plus an admin p
 **Preview.** The Phone.inc integration is a scaffold. The storefront widget is real, but the admin page shows sample data, the token route returns a placeholder token, and the webhook stores nothing. The Phone.inc API does not yet document everything the integration needs, so the rest waits on them. Track readiness in the [roadmap](/docs/roadmap).
 </Callout>
 
-This page describes what engine **v0.68.0** ships. Phone.inc is meant to become Cartwright's bridge between voice and the rest of the shop: call history next to order history, and voicemails you can search. Today only the storefront widget does anything for a visitor. The other parts are the outline of that integration, and this page says which is which.
+This page describes what engine **v0.69.0** ships. Phone.inc is meant to become Cartwright's bridge between voice and the rest of the shop: call history next to order history, and voicemails you can search. Today only the storefront widget does anything for a visitor. The other parts are the outline of that integration, and this page says which is which.
 
 ## The widget
 
@@ -27,18 +27,18 @@ The widget carries a `data-cw-phone-widget` attribute, so a custom design can re
 | Field | What reads it today |
 |---|---|
 | `phoneIncWorkspaceId` | The storefront layout, which passes it to the widget |
-| `phoneIncApiKey` | Nothing yet. It is stored for the API calls that are still to come |
+| `phoneIncApiKey` | Nothing yet. It is stored for the API calls that are still to come, encrypted with AES-256-GCM under a key derived from `AUTH_SECRET`, as the Resend key is. A key saved before v0.69.0 stays as it was typed until you save it again |
 
 Both are set in the setup wizard at `/admin/setup`, in its "Email & Domain" step. `/admin/integrations` has no Phone.inc card yet.
 
 ## /admin/telefon
 
-The **Telephony** entry under "Marketing & contact" in the admin sidebar opens a preview of the dashboard. It has two tabs:
+The **Telephony** entry under "Marketing & contact" in the admin sidebar opens a preview of the dashboard. The entry is shown only while the `phoneWidget` flag is on, and with the flag off the page answers `404`. It has two tabs:
 
 1. **Call History** shows three fixed sample rows, not calls from Phone.inc. The "Active Number" at the top is a sample too.
 2. **AI Answering Machine (IVR)** has one text box for the greeting Phone.inc's voice would read aloud. "Save IVR Settings" posts to `/api/admin/phone`, which answers that the save went through, but nothing is stored and nothing is sent to Phone.inc. Reload the page and the greeting is back to the default.
 
-`/api/admin/phone` requires an admin session for both `GET` and `POST`. Its `GET` returns one sample call.
+`/api/admin/phone` requires an admin session for both `GET` and `POST`, and then answers `404` while the flag is off. Its `GET` returns one sample call.
 
 ## /api/phone/token
 
@@ -48,38 +48,50 @@ A `POST` returns a placeholder in the shape a browser call token would have:
 { "success": true, "token": "phone_inc_mock_…", "expires_in": 3600 }
 ```
 
-The token is not issued by Phone.inc and opens no session. The route checks no session, and nothing in the engine calls it yet. A real token needs Phone.inc to document how browser calls get one, and their API documentation does not cover that yet.
+The token is not issued by Phone.inc and opens no session. With the flag off the route answers `404`; with it on it checks no session, and nothing in the engine calls it yet. A real token needs Phone.inc to document how browser calls get one, and their API documentation does not cover that yet.
 
 ## /api/phone/webhook
 
-The endpoint you would give Phone.inc for call events. The handler reads the `event` and `data` fields of the JSON body and recognises seven event names: `call.initiated`, `call.answered`, `call.ended`, `call.lost`, `voicemail.new`, `call.transcription_done` and `call.outside_opening_hours`. It does nothing with any of them: nothing is stored, no customer is looked up and no event is de-duplicated. In v0.68.0 it writes the event name and its `data` object to the server log, then answers `{ "received": true }`.
+The endpoint you give Phone.inc for call events (`plugins/phone-widget/api/webhook.ts`). It reads the body as bytes and checks the signature before anything parses it:
+
+- With the `phoneWidget` flag off it answers `404`, as if the route were not there.
+- While `PHONE_INC_WEBHOOK_SECRET` is unset or blank it answers `503` and accepts nothing. Phone.inc retries a `5xx`, so a delivery made while you set the secret is not lost at once.
+- A body over 1 MiB gets a `413`. The webhook stops reading at that size, also when the request carries no `Content-Length`.
+- A missing, wrong or stale signature gets a `401` (see [Authentication](#authentication)).
+- A signed body that is not a JSON object gets a `400`, which Phone.inc does not retry.
+
+A signed delivery is answered `{ "received": true }`. The handler reads the body's `event` field and has a branch for eight event names: `call.initiated`, `call.answered`, `call.ended`, `call.lost`, `voicemail.new`, `call.transcription_done`, `call.outside_business_hours` and `call.outside_opening_hours`, the name Phone.inc used for it before. None of the branches does anything yet: nothing is stored, no customer is looked up and no event is de-duplicated.
+
+The server log gets the event name only, and only when it is one of the event names Phone.inc documents; any other value is logged as `(not a Phone.inc event)`, and a body that is not JSON by the error's name. The `data` object, which carries the caller's number, voicemail transcripts and recording links, is never logged.
 
 ### Authentication
 
-The webhook has an optional shared-secret check:
+Phone.inc signs every delivery ([Phone.inc webhooks](https://docs.phone.inc/api/webhooks)), and the webhook verifies that signature over the raw body (`plugins/phone-widget/lib/verify-webhook.ts`):
 
-- With the environment variable `PHONE_INC_WEBHOOK_SECRET` **unset**, the webhook accepts every request.
-- With it **set**, the request must carry the same value, either in the `x-phone-inc-signature` header or as a `?token=` query parameter. Anything else gets a `401` before the body is read. The comparison runs in constant time.
+- `X-Phone-Inc-Timestamp` carries the send time in Unix seconds. A timestamp more than 300 seconds from the server's clock, in either direction, is refused.
+- `X-Phone-Inc-Signature` carries `v1=` and 64 lowercase hex characters: the HMAC-SHA256 of `<timestamp>.<raw body>`, keyed with the subscription's signing secret. The whole value is compared in constant time.
 
-The secret is compared as it is. It is not a signature computed over the request body.
+Set `PHONE_INC_WEBHOOK_SECRET` to that signing secret. Phone.inc returns it when the webhook subscription is created, and `PATCH /api/v1/webhooks/:id` with the body `{}` returns it again; you cannot choose it yourself. Before v0.69.0 the webhook compared a value you chose with the header itself, so Phone.inc's signed deliveries never matched it: a shop that updates must replace its own value with the signing secret.
+
+The secret as a `?token=` parameter in the webhook URL, the other form the old check took, is still accepted in v0.69.0 when the signature does not verify. It is deprecated: each delivery it lets through writes a warning to the server log, it proves nothing about the body, and the engine marks it for removal in its next release. Switch to the signing secret before you update again.
 
 ## What's scaffolded vs wired
 
-| Surface | Status in v0.68.0 |
+| Surface | Status in v0.69.0 |
 |---|---|
 | Storefront widget | Wired, behind `phoneWidget`. Loads Phone.inc's script when a workspace id is set, otherwise shows a demo call panel |
-| Workspace id and API key fields | Stored. Only the workspace id is read |
-| `/admin/telefon` call history | Scaffold: fixed sample rows |
+| Workspace id and API key fields | Stored, the API key encrypted. Only the workspace id is read |
+| `/admin/telefon` call history | Scaffold: fixed sample rows. `404` with the flag off |
 | `/admin/telefon` IVR greeting | Scaffold: Save stores nothing |
-| `/api/phone/token` | Scaffold: placeholder token, no session check |
-| `/api/phone/webhook` | Scaffold: logs the event, stores nothing. Optional shared secret |
+| `/api/phone/token` | Scaffold: placeholder token, no session check. `404` with the flag off |
+| `/api/phone/webhook` | Verifies Phone.inc's HMAC signature, logs the event name, stores nothing. `503` until the signing secret is set |
 | Call log, voicemails, transcripts | Not built: no tables for them |
 | Matching a caller to a customer | Not built |
 | Outbound calling, recording playback | Not built |
 
 ## Turning it off
 
-Set `phoneWidget` off in `/admin/features` and the widget leaves the storefront. The Telephony entry in the admin sidebar, `/admin/telefon` and the three API routes stay reachable with the flag off, and with no keys configured. None of them stores anything, so there is no data to clean up and no migration to run.
+Set `phoneWidget` off in `/admin/features` and the widget leaves the storefront and the Telephony entry leaves the admin sidebar. `/admin/telefon`, `/api/admin/phone`, `/api/phone/token` and `/api/phone/webhook` then answer `404`, the first two only after the admin session check. None of them stores anything, so there is no data to clean up and no migration to run.
 
 <Cards>
   <Card title="Admin panels" href="/docs/features/admin-panels" />
