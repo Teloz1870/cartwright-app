@@ -8,6 +8,8 @@ import {
 } from './agent-catalogs';
 import { AGENT_RESOURCES, SITE_URL } from './agent-resources';
 import { discoveryLinkHeader } from './discovery-links';
+import { MCP_TOOLS } from './mcp-tools';
+import { OPENAPI_DOCUMENT } from './openapi';
 import { routeExists } from './route-exists';
 import { GET as AI_GET } from '../app/.well-known/ai-catalog.json/route';
 import { GET as ARD_GET } from '../app/.well-known/ard.json/route';
@@ -19,8 +21,11 @@ import { GET as API_GET } from '../app/.well-known/api-catalog/route';
  * A catalogue is a promise about other URLs, which makes it the one kind of file
  * that can be confidently, silently wrong. The rule these tests enforce is the
  * rule stated in the module: an entry may only name a resource this repo really
- * has — and neither catalogue may advertise an MCP server, because cartwright.app
- * does not host one.
+ * has. The same rule reaches the sample questions: every representative query is
+ * tied below to the one MCP tool or OpenAPI path that answers it, so a question
+ * the resource cannot answer fails instead of riding along. cartwright.app hosts
+ * a read-only MCP server at `/api/mcp` (four tools), and the ARD catalogue names
+ * it only because that route exists.
  */
 
 const urlsIn = (o: unknown): string[] => {
@@ -133,6 +138,68 @@ describe('ARD catalog shape (ARD v0.91)', () => {
     expect(blob).toContain('good fit');
     expect(blob).toContain('version of create-cartwright');
     expect(blob).not.toMatch(/\b(create a|update|delete|order|checkout)\b/);
+  });
+});
+
+/**
+ * Each sample query, tied to what answers it. A query-count and a forbidden-word
+ * filter let a false question through ("Install the reviews plugin into my shop
+ * for me", "How do I list every order in my shop over HTTP?"); a table that
+ * names the answering tool or path does not. Rewording a query means updating
+ * this table — that is the point: someone has to say what answers it.
+ */
+const MCP_QUERY_TOOL: Record<string, keyof typeof MCP_TOOLS> = {
+  'Search the Cartwright documentation for how API keys and scopes work.': 'search_docs',
+  'Which Cartwright design packs are built for a webshop, and which are Pro-tier?': 'list_designs',
+  'Is Cartwright a good fit for a site that sells by quote instead of a cart?': 'describe_engine',
+  'What is the latest published version of create-cartwright?': 'get_cli_version',
+};
+
+// `OPENAPI_DOCUMENT` is typed loosely (lib/openapi.ts:27); its paths are an object.
+const OPENAPI_PATHS = Object.keys(OPENAPI_DOCUMENT.paths as Record<string, unknown>);
+
+const OPENAPI_QUERY_PATH: Record<string, string> = {
+  'Which create-cartwright version is published on npm right now?': '/api/version',
+  'How do I verify a Cartwright Plus access key over HTTP?': '/api/v1/license/verify',
+  'How many likes has each design in the Cartwright gallery received?': '/api/designs/likes',
+  'How can I send a message to the Cartwright maintainers through an API?': '/api/contact',
+};
+
+describe('every representative query names what answers it', () => {
+  const entry = (suffix: string) => {
+    const e = AI_CATALOG.entries.find((x) => x.url === `${SITE_URL}${suffix}`);
+    expect(e, suffix).toBeDefined();
+    return e!;
+  };
+
+  it('ties each MCP query to one of the server’s tools, one query per tool', () => {
+    const queries: readonly string[] = entry('/api/mcp').representativeQueries;
+    for (const q of queries) {
+      expect(Object.keys(MCP_QUERY_TOOL), `no tool answers: ${q}`).toContain(q);
+      expect(Object.keys(MCP_TOOLS), q).toContain(MCP_QUERY_TOOL[q]);
+    }
+    // One sample per tool: every tool the server ships is asked about, once.
+    expect(queries.map((q) => MCP_QUERY_TOOL[q]).sort()).toEqual(
+      Object.keys(MCP_TOOLS).sort(),
+    );
+  });
+
+  it('ties each OpenAPI query to a path the OpenAPI document describes', () => {
+    const queries: readonly string[] = entry('/openapi.json').representativeQueries;
+    for (const q of queries) {
+      expect(Object.keys(OPENAPI_QUERY_PATH), `no path answers: ${q}`).toContain(q);
+      expect(OPENAPI_PATHS, q).toContain(OPENAPI_QUERY_PATH[q]);
+      expect(routeExists(OPENAPI_QUERY_PATH[q]), q).toBe(true);
+    }
+    // Distinct paths: two samples for one endpoint would hide an untested one.
+    const paths = queries.map((q) => OPENAPI_QUERY_PATH[q]);
+    expect(new Set(paths).size).toBe(paths.length);
+  });
+
+  it('catches a query nothing answers (the check is not vacuous)', () => {
+    expect(OPENAPI_QUERY_PATH['How do I list every order in my Cartwright shop over HTTP?']).toBeUndefined();
+    expect(OPENAPI_PATHS).not.toContain('/api/orders');
+    expect(MCP_QUERY_TOOL['Install the reviews plugin into my Cartwright shop for me.']).toBeUndefined();
   });
 });
 
