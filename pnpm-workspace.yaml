@@ -69,7 +69,7 @@ overrides:
   # mermaid itself is a direct dependency of apps/web and is raised there.
   # Left open on purpose: katex GHSA-238p-pmpm-9mq7 (low) — its fix is 0.18,
   # mermaid 11.16.1 still asks for ^0.16, and a 0.x minor is a breaking jump.
-  "dompurify@3": "^3.4.16"
+  "dompurify@3": "^3.5.0"
   "protobufjs@7": "^7.6.5"
   "qs@6": "^6.16.0"
   "ip-address@10": "^10.7.1"
@@ -101,3 +101,15 @@ overrides:
   "body-parser@>=2.0.0 <2.4.0": "^2.4.0"
   "hono@<4.13.16": "^4.13.16"
   "@hono/node-server@<2.1.6": "^2.1.6"
+  # 2026-12-15 (APP-CURRENCY-OVERRIDES): the critical and the highs left in
+  # `pnpm audit --prod`, mirroring the engine's 2026-12-08 batch. cross-spawn
+  # GHSA-ghv9-86vm-4v8m (critical) and two highs: command/argument injection on
+  # Windows only, under @modelcontextprotocol/sdk and @google/genai; this site
+  # runs on Vercel (Linux) and never spawns a stdio MCP server. ws
+  # GHSA-37g9-w4hg-h9qr (high, pong memory exhaustion) under @google/genai,
+  # which only talks to Google. dompurify below 3.5.0 (high, SAFE_FOR_TEMPLATES)
+  # under mermaid: the 2026-10-22 floor above moves up to the fixed line.
+  # Still open on purpose: katex GHSA-238p-pmpm-9mq7 (low) — its fix is 0.18,
+  # which only mermaid 12 (a major) asks for.
+  "cross-spawn@>=7.0.0 <7.1.1": "^7.1.1"
+  "ws@>=8.0.0 <8.23.0": "^8.23.0"
