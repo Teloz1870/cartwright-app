@@ -19,6 +19,23 @@ allowBuilds:
 # in. A security fix that cannot wait goes in minimumReleaseAgeExclude as an
 # exact version, dated, with its advisory next to it; drop it once it is older.
 minimumReleaseAge: 4320
+minimumReleaseAgeExclude:
+  # next 16.5.2 (published 2026-12-15 18:55 UTC) fixes five high and three moderate Next.js
+  # advisories: GHSA-4f2j-f7g9-g3gf, -rq6j-fh97-5944, -88fg-wmqf-r2vf, -8887-pcm3-cj28,
+  # -7v27-pfr2-q832, -v7pf-f7p7-pj9g, -v3w4-h9c5-whmh, -ccxq-p9j9-rxm5. Exact versions only, so a
+  # later next still waits three days; drop them after 2026-12-18 18:55 UTC.
+  - next@16.5.2
+  - eslint-config-next@16.5.2
+  - '@next/env@16.5.2'
+  - '@next/eslint-plugin-next@16.5.2'
+  - '@next/swc-darwin-arm64@16.5.2'
+  - '@next/swc-darwin-x64@16.5.2'
+  - '@next/swc-linux-arm64-gnu@16.5.2'
+  - '@next/swc-linux-arm64-musl@16.5.2'
+  - '@next/swc-linux-x64-gnu@16.5.2'
+  - '@next/swc-linux-x64-musl@16.5.2'
+  - '@next/swc-win32-arm64-msvc@16.5.2'
+  - '@next/swc-win32-x64-msvc@16.5.2'
 
 # pnpm v11+ requires explicit approval for packages with build-scripts.
 # Listed packages run their postinstall; un-listed packages skip.
