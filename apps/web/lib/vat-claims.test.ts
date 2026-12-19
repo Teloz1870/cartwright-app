@@ -7,16 +7,16 @@ import { join } from 'node:path';
  *
  * History. Until app#493 (2026-12-19) in-the-box, why-cartwright, the
  * comparison pages and the use-case pages sold "VAT/Stripe Tax": managed
- * multi-country VAT, EU OSS, VAT-ID validation. Engine #904 (`7afdf347`,
- * shipped in v0.70.0) marked the `stripeTax` flag `implemented: false`:
+ * multi-country VAT, EU OSS, VAT-ID validation. Engine #904 (`7afdf347`, on
+ * engine main after v0.70.0) marked the `stripeTax` flag `implemented: false`:
  * checkout, orders and receipts charge the built-in single rate
  * (`policies.vatRatePct`) whether the flag is on or off, and only the
  * invoicing module reads it, which nothing calls.
  *
  * The rule walks every text file under apps/web instead of naming pages, so a
  * new page that repeats the old promise goes red without anyone remembering
- * this list. A mention is allowed only when its sentence says the flag does
- * nothing yet. The changelog is history and keeps what each release said.
+ * this list. A mention is allowed only when its own clause says the flag
+ * does nothing yet. The changelog is history and keeps what each release said.
  *
  * When the engine wires Stripe Tax, flip STRIPE_TAX_IMPLEMENTED and rewrite
  * this rule. With `$CARTWRIGHT_ENGINE_DIR` naming an engine checkout, the pin
@@ -25,7 +25,7 @@ import { join } from 'node:path';
  */
 const ROOT = join(__dirname, '..');
 const SKIP_DIRS = new Set(['node_modules', '.next', '.source', 'changelog']);
-const FILE = /\.(?:ts|tsx|js|mjs|cjs|md|mdx|json|txt|html|xml)$/;
+const FILE = /\.(?:ts|tsx|js|jsx|mjs|cjs|md|mdx|json|txt|html|xml|svg|ya?ml)$/;
 
 /** Engine #904 (`7afdf347`): lib/feature-flags/manifest.ts, `stripeTax.implemented`. */
 const STRIPE_TAX_IMPLEMENTED = false;
@@ -52,19 +52,21 @@ function surfaces(): string[] {
  */
 const MENTION =
   /stripe(?:(?:\\?['’]|&apos;|&#0?39;|&rsquo;)s)?(?:[\s_*`~-]|&nbsp;|\{\s*['"`]\s*['"`]\s*\})*tax|automatic[\s_-]*tax|stripe\.com\/[\w/-]*tax/gi;
-/** What a sentence must say for a mention to be honest while the flag is unwired. */
+/** What a clause must say for a mention to be honest while the flag is unwired. */
 const NOT_WIRED = /not in the box yet|does nothing|changes nothing|not implemented|not wired|reserved for/i;
 
 /**
- * The sentence a match sits in: it ends at `.`, `!` or `?` before whitespace
- * (closing quotes and emphasis may sit between) and at every line break. The
- * line break is deliberate: in code one blank-line block can be a whole array
+ * The clause a match sits in: it ends at `.`, `!`, `?`, `;` or `:` before
+ * whitespace (closing quotes and emphasis may sit between) and at every line
+ * break. `;` and `:` count so that "OSS is not in the box yet; Stripe Tax
+ * handles it" cannot borrow its caveat from the clause before. The line break
+ * is deliberate: in code one blank-line block can be a whole array
  * of comparison rows, and in a list or a table the next row is not this one's
  * caveat. A caveat wrapped onto the next line does not count — keep it on the
  * line that names Stripe Tax.
  */
-function sentence(src: string, at: number): string {
-  const END = /[.!?](?=['"`’”)\]*_]*(?:\s|$))|\n/g;
+function clause(src: string, at: number): string {
+  const END = /[.!?;:](?=['"`’”)\]*_]*(?:\s|$))|\n/g;
   let start = 0;
   let end = src.length;
   for (const m of src.matchAll(END)) {
@@ -81,7 +83,7 @@ function sentence(src: string, at: number): string {
 function promises(src: string): { at: number; text: string }[] {
   const found: { at: number; text: string }[] = [];
   for (const m of src.matchAll(MENTION)) {
-    if (!NOT_WIRED.test(sentence(src, m.index!))) found.push({ at: m.index!, text: src.slice(m.index!, m.index! + 60) });
+    if (!NOT_WIRED.test(clause(src, m.index!))) found.push({ at: m.index!, text: src.slice(m.index!, m.index! + 60) });
   }
   return found;
 }
@@ -105,7 +107,7 @@ describe('Stripe Tax claims stay honest', () => {
     expect(promises(readFileSync(join(ROOT, 'app/changelog/page.tsx'), 'utf8')).length).toBeGreaterThan(0);
   });
 
-  it('matches every spelling, and lets through only a sentence that says the flag does nothing yet', () => {
+  it('matches every spelling, and lets through only a clause that says the flag does nothing yet', () => {
     for (const line of [
       'orders, VAT/Stripe Tax, shipping zones',
       'managed multi-country VAT via StripeTax.',
@@ -131,8 +133,15 @@ describe('Stripe Tax claims stay honest', () => {
     ]) {
       expect(promises(line), line).toEqual([]);
     }
-    // A disclaimer in the NEXT sentence does not excuse a promise in this one.
-    expect(promises('VAT via Stripe Tax, EU OSS. Pickup points are not implemented.').length).toBe(1);
+    // A caveat in the next sentence, the clause before, or the next line does not excuse this one.
+    for (const line of [
+      'VAT via Stripe Tax, EU OSS. Pickup points are not implemented.',
+      'Per-country OSS is not in the box yet; the `stripeTax` flag handles it.',
+      'Subscriptions are not implemented: Stripe Tax handles OSS.',
+      '- VAT via Stripe Tax\n- Pickup rates: not implemented',
+    ]) {
+      expect(promises(line).length, line).toBe(1);
+    }
   });
 
   it.skipIf(STRIPE_TAX_IMPLEMENTED)('no page promises Stripe Tax while the engine flag is not implemented', () => {
