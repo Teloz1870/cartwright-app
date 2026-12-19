@@ -1,8 +1,10 @@
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { hasGitRemote } from "./scaffold.js";
 
@@ -19,6 +21,14 @@ import { hasGitRemote } from "./scaffold.js";
  * So the banner asks git rather than assuming, and this pins the predicate.
  */
 
+const require = createRequire(import.meta.url);
+const TSX_CLI = join(dirname(require.resolve("tsx/package.json")), "dist", "cli.mjs");
+// A file URL, not a bare path: an ESM import of `C:\…\scaffold.ts` fails with
+// ERR_UNSUPPORTED_ESM_URL_SCHEME. tsx 4.22 happens to evaluate `-e` as CommonJS
+// (where a bare path works) and turns a file: URL back into a path itself, so
+// the URL is the one specifier that holds however tsx evaluates it.
+const SCAFFOLD = pathToFileURL(join(__dirname, "scaffold.ts")).href;
+
 const dirs: string[] = [];
 
 function repo(): string {
@@ -31,19 +41,6 @@ function repo(): string {
 afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
-
-/**
- * The lines of `stderr` that are not git's own "not a repository" complaint.
- * git says it in one line, or in two when the walk up stops at a mount point —
- * a temp dir on its own filesystem, as with the tmpfs `/tmp` that Debian,
- * Fedora and Arch mount by default — so counting lines would fail a healthy run there.
- */
-function notGitsComplaint(stderr: string): string[] {
-  return stderr
-    .split("\n")
-    .filter(Boolean)
-    .filter((line) => !/^fatal: not a git repository\b|^Stopping at filesystem boundary\b/.test(line));
-}
 
 describe("hasGitRemote", () => {
   it("is false for a fresh repo — which is exactly what the scaffolder leaves", () => {
@@ -64,37 +61,31 @@ describe("hasGitRemote", () => {
     dirs.push(dir);
 
     // git answers "fatal: not a git repository" on stderr, and execSync copies a
-    // child's stderr onto ours when it is given no stdio — so this one case
-    // printed that line in the middle of a green run (APP-CLI-TEST-GIT-NOISE).
-    // Hold what is written while it runs; a noisy fatal in a passing suite
-    // teaches everyone to skim past the next real one.
-    const written: string[] = [];
-    const quiet = vi.spyOn(process.stderr, "write").mockImplementation(((chunk: string | Uint8Array) => {
-      written.push(String(chunk));
-      return true;
-    }) as typeof process.stderr.write);
-    // git's messages are translated; read them in the untranslated locale.
-    vi.stubEnv("LC_ALL", "C");
-    try {
-      expect(hasGitRemote(dir)).toBe(false);
-    } finally {
-      vi.unstubAllEnvs();
-      quiet.mockRestore();
-    }
-    // Only git's own complaint — never a stack or another message.
-    expect(notGitsComplaint(written.join(""))).toEqual([]);
-  });
-
-  it("reads git's complaint in both its shapes, and nothing else as it", () => {
-    // Literal texts of git 2.56 (setup.c), in and outside a mount boundary.
-    const plain = "fatal: not a git repository (or any of the parent directories): .git\n";
-    const boundary =
-      "fatal: not a git repository (or any parent up to mount point /tmp)\n" +
-      "Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n";
-    expect(notGitsComplaint(plain)).toEqual([]);
-    expect(notGitsComplaint(boundary)).toEqual([]);
-    expect(notGitsComplaint("")).toEqual([]);
-    const stack = `${plain}Error: Command failed: git remote\n    at checkExecSyncError (node:child_process:891:11)\n`;
-    expect(notGitsComplaint(stack)).toEqual(["Error: Command failed: git remote", "    at checkExecSyncError (node:child_process:891:11)"]);
+    // child's stderr onto ours when it is given no stdio — so this case printed
+    // that line in the middle of a green run (APP-CLI-TEST-GIT-NOISE), and the
+    // CLI printed it to the user wherever `git remote` failed
+    // (APP-HASGITREMOTE-STDIO). Run it in a process of its own and read that
+    // process's stderr: a spy on process.stderr.write would miss git writing
+    // straight to an inherited fd 2.
+    const r = spawnSync(
+      process.execPath,
+      [TSX_CLI, "-e", `import { hasGitRemote } from ${JSON.stringify(SCAFFOLD)}; process.stdout.write(String(hasGitRemote(process.cwd())));`],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 60_000,
+        // The runner's NODE_OPTIONS reach the child and every node it starts:
+        // --inspect alone prints two "Debugger listening" lines into the stderr
+        // the last assertion requires to be empty. undefined drops the key.
+        env: { ...process.env, NODE_OPTIONS: undefined },
+      },
+    );
+    // status is null when the spawn failed or the timeout killed the child —
+    // then stderr is empty and only r.error (or r.signal) says what happened.
+    expect(r.status, r.status === null ? `no exit status: ${r.error?.message ?? `signal ${r.signal}`}` : r.stderr).toBe(0);
+    expect(r.stdout).toBe("false");
+    // Nothing at all: not git's complaint, not a stack.
+    expect(r.stderr).toBe("");
   });
 });

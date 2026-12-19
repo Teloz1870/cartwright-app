@@ -1,13 +1,13 @@
 ---
 title: API Rate Limiting
-description: Protect your storefront API and MCP endpoints from abuse using Upstash Redis.
+description: Every limit Cartwright puts on its API, forms, AI chat and checkout, in one table, and what changes when you self-host.
 ---
 
-Cartwright rate-limits its API to prevent abuse and manage costs, in three layers: an optional global limiter in `proxy.ts`, which sees the `/api` paths that have no dot in them — `/api/mcp` and the storefront AI assistant chat among them, but no tool call on `/api/v1/tools/<name>` ([How it works](#how-it-works)); the public agent API's own limits, for MCP and REST tool calls alike; and in-memory limits on the public forms.
-
-The global limiter is implemented via [Upstash Redis](https://upstash.com/redis) and runs in `proxy.ts`, which Next.js 16 runs on the Node.js runtime. The public agent API and the public forms carry limits of their own, which apply with or without Upstash — see below.
+Cartwright limits how fast one client can call it, in three layers: an optional global limiter in `proxy.ts` that needs [Upstash Redis](https://upstash.com/redis), the public agent API's own limits for MCP and REST tool calls, and in-memory limits on the forms, the storefront AI chat and checkout. Every limit, with its number, is in [the table below](#every-limit); the sections after it explain how the layers fit together and never repeat a number.
 
 ## Setup
+
+On Vercel the limits work without any setup, except the global limiter in `proxy.ts`, which runs only when Upstash is configured. A self-hosted shop also needs `CARTWRIGHT_TRUST_PROXY_IP_HEADERS` behind a reverse proxy that overwrites `X-Forwarded-For`; without it, every limit keyed per client IP is off, shared by the whole shop or keyed on something else, as the table's last column says ([Who counts as one client](#who-counts-as-one-client)).
 
 1. **Create an Upstash Database**
    Go to [Upstash](https://console.upstash.com/) and create a free Redis database.
@@ -19,70 +19,108 @@ The global limiter is implemented via [Upstash Redis](https://upstash.com/redis)
    UPSTASH_REDIS_REST_TOKEN="AYaL..."
    ```
 
+## Every limit
+
+The table describes engine v0.70.0. It lists every limit on how often or how much a client can use the shop; it leaves out caps on the size of a single upload or form field. "Burst" is a bucket that starts full and refills at the rate after it. The last three columns say what one bucket is keyed on in each setup ([Who counts as one client](#who-counts-as-one-client)); "off" means the limit does not run there.
+
+| Limit | Size | Counted in | On Vercel | Self-hosted with `CARTWRIGHT_TRUST_PROXY_IP_HEADERS` | Self-hosted without it |
+|---|---|---|---|---|---|
+| Global limiter: every `/api` path `proxy.ts` sees, and `/oauth/*` in a bucket of its own | 20 requests per 10 seconds (sliding window) | Upstash Redis; off without Upstash | per client IP | per client IP | one bucket for the whole shop |
+| Public agent API: anonymous calls to `/api/mcp` and to the public tools on `/api/v1/tools/<name>` | 60 in a burst, then 1 per second | Upstash Redis when set, else memory | per client IP | per client IP | one bucket for the whole shop |
+| Authentication attempts: API calls with an `Authorization` header, and anonymous REST calls to a tool outside the public list | 120 in a burst, then 2 per second | memory | per client IP | per client IP | one bucket for the whole shop (every API key at once) |
+| Contact form message (`/api/inquiries`) | 5 in a burst, then 1 per minute | memory | per client IP | per client IP | one bucket for the whole shop |
+| Contact form AI answer (`/api/support/triage`) | 3 in a burst, then 1 per minute | memory | per client IP | per client IP | one bucket for the whole shop |
+| Contact form attachments (`/api/contact/upload`, with `contactAttachments` on) | 6 in a burst, then 1 every 2 minutes | memory | per client IP | per client IP | one bucket for the whole shop |
+| Customer sign-up (`/account/signup`) | 5 in a burst, then 1 every 5 minutes | memory | per client IP | per client IP | off: only the bot checks, a hidden field and a minimum fill time of three seconds |
+| Magic-link sign-in, per address | 3 in a burst, then 1 every 20 minutes | memory | per email address | per email address | per email address |
+| Magic-link sign-in, per client | 10 in a burst, then 1 every 6 minutes | memory | per client IP | per client IP | off |
+| Password reset, per address | 3 in a burst, then 1 every 20 minutes | memory | per email address | per email address | per email address |
+| Password reset, per client | 10 in a burst, then 1 every 6 minutes | memory | per client IP | per client IP | off |
+| Password sign-in, per address | 5 in a burst, then 1 every 30 seconds | memory | per email address | per email address | per email address |
+| Password sign-in, per client | 10 in a burst, then 1 every 12 seconds | memory | per client IP | per client IP | off |
+| Storefront AI chat (`/api/assistant/chat`), per client | 30 in a burst, then 1 every 4 seconds | memory | per client IP | per client IP | one bucket for the whole shop |
+| Storefront AI chat, per conversation | 10 in a burst, then 1 every 6 seconds | memory | per cart cookie | per cart cookie | per cart cookie |
+| Storefront AI chat, messages sent to the model | 1000 per UTC day by default, set with `CARTWRIGHT_CHAT_DAILY_LIMIT` | database (the AI usage record) | whole shop | whole shop | whole shop |
+| Tool calls the storefront AI chat makes for one message | 20 per message | memory | per message | per message | per message |
+| Customer lookups the storefront AI chat makes (`customer.lookup_by_email`, `customer.lookup_by_phone`) | 5 per chat session | memory | per chat session | per chat session | per chat session |
+| Voice shop session start (`/api/live/token`) | 3 in a burst, then 1 every 20 minutes | memory | per client IP | per client IP | one bucket for the whole shop |
+| Voice shop minutes, per session | 5 minutes per session by default, set in `/admin/integrations` | not counted: the voice overlay closes the session when its countdown ends; the token only stops a new session starting after that time | per voice session | per voice session | per voice session |
+| Voice shop minutes, per day | 60 minutes per UTC day by default, set in `/admin/integrations` | database | whole shop | whole shop | whole shop |
+| Orders and changes waiting for a confirmation click (storefront AI chat, voice shop, admin AI chat, in-place editing) | 5 open at a time, each for up to 5 minutes | memory | per cart cookie in the storefront, per admin account in the admin | per cart cookie in the storefront, per admin account in the admin | per cart cookie in the storefront, per admin account in the admin |
+| Placing an order (checkout) | 5 in a burst, then 1 every 2 minutes | memory | per client IP | per client IP | off |
+| One cart line, checked again at checkout | 999 of a product | not counted: a ceiling | per cart line | per cart line | per cart line |
+| Review submission | 5 in a burst, then 5 an hour | memory | per client IP | per client IP | per product instead, in a bucket of the same size |
+| Admin AI chat (`/api/admin/chat`, in-place editing, the Magic builder) | 30 in a burst, then 1 every 3 seconds | memory | per admin account | per admin account | per admin account |
+| Tool calls the admin AI chat makes for one message | 50 per message | memory | per message | per message | per message |
+| Generations with v0 (the Vibe sandbox, the Visual builder, the Magic builder's v0 source) | 800 per UTC day | database | whole shop | whole shop | whole shop |
+| Customer data export (`/api/account/export`) | 3 in a burst, then 1 every 10 minutes | memory | per signed-in customer | per signed-in customer | per signed-in customer |
+
+Where a limit is kept in memory, it is counted per server instance and starts over on a redeploy. Setting the Upstash variables does not change that: it turns on the global limiter and moves the public agent API's bucket to Redis; every other row stays where the table says.
+
+### What a client sees over a limit
+
+- **The global limiter and the public agent API:** `429 Too Many Requests` with a `Retry-After` header, an `application/problem+json` body with the code `rate_limit_exceeded`, and the headers `RateLimit-Policy`, `RateLimit`, `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`. The policy is named `global-api` (`oauth` on `/oauth/*`) or `public-agent`.
+- **Authentication attempts:** the same, with the code `authentication_rate_limit_exceeded` and the policy `auth-attempt`. The check runs before the key is looked up.
+- **The contact form's three endpoints, review submission, the voice session start, the admin AI chat and the data export:** `429` with `Retry-After` and a JSON message. When the contact form's AI answer is refused, the form sends the message to a person without one.
+- **The storefront AI chat:** a "try again" answer in the visitor's language; no model is called.
+- **Tool calls for one message, and a confirmation over the open limit:** the tool call is refused, and the model is told why. The voice shop and in-place editing answer a confirmation over the limit with `429` and a JSON message instead.
+- **The voice shop's minutes per session:** the voice overlay ends the session; the server does not cut a session that ignores the countdown.
+- **Generations with v0:** the generation is refused with a message until the next UTC day.
+- **Sign-up, password sign-in and checkout:** a message on the form. A throttled password sign-in fails like a wrong password, and a typo or a refused sign-up does not use up an attempt.
+- **Password reset, both limits, and the magic link's per-client limit:** nothing visible. The page answers as if the mail was sent, so it never reveals which addresses exist; the mail is skipped. Where the per-client limit runs, it is checked before the per-address one, so a client already over its own limit cannot use up other people's addresses. Password sign-in checks both of its limits on every attempt instead.
+- **The magic link's per-address limit:** a "too many requests" message on the sign-in form, and no link is sent.
+
 ## How it works
 
-The `proxy.ts` file (Next.js 16's name for middleware) does not run on every request. Its `matcher` (the `config` export at the end of the file) leaves out every path that contains a dot, which is how static files such as `/robots.txt` skip it. Among `/api` paths it sees `/api/mcp`, the tool list at `GET /api/v1/tools`, the contact form's endpoints and the assistant chat — and no tool call: every tool name has a dot (`products.search`), so `POST /api/v1/tools/products.search` never reaches `proxy.ts`, and neither does `/api/openapi.json`. If the Upstash environment variables are present, it rate-limits the `/api` requests it sees.
+The `proxy.ts` file (Next.js 16's name for middleware) does not run on every request. Its `matcher` (the `config` export at the end of the file) leaves out every path that contains a dot, which is how static files such as `/robots.txt` skip it. Among `/api` paths it sees `/api/mcp`, the tool list at `GET /api/v1/tools`, the contact form's endpoints and the storefront AI chat — and no tool call: every tool name has a dot (`products.search`), so `POST /api/v1/tools/products.search` never reaches `proxy.ts`, and neither does `/api/openapi.json`.
 
-- **Limit:** 20 requests per 10 seconds per client IP, as the engine's trusted resolver sees it ([Who counts as one client](#who-counts-as-one-client)). Self-hosted without `CARTWRIGHT_TRUST_PROXY_IP_HEADERS`, every visitor counts as the same unknown client, with or without a proxy in front, so every `/api` request the proxy sees shares one 20-per-10-seconds bucket — set the variable behind a proxy that overwrites the forwarding header, or leave Upstash unset. The OAuth routes (`/oauth/*`) use the same limiter in a bucket of their own.
-- **Fail-open:** If Upstash is unreachable or the environment variables are missing (e.g. in local development), the global limiter is bypassed so the app doesn't crash (the agent API, authentication-attempt and form limits below still apply).
-- **Headers:** Every limited response carries `RateLimit-Policy`, `RateLimit`, `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`. Over the limit, the API answers `429 Too Many Requests` with a `Retry-After` header and an `application/problem+json` body.
+If Upstash is unreachable or its variables are missing (for example in local development), the global limiter lets requests through so the app keeps working; every other row in the table still applies.
 
 ## The public agent API
 
-Anonymous calls to `/api/mcp` and to the public tools on `/api/v1/tools/<name>` — those sent without an `Authorization` header — have a limit of their own, in `lib/public-agent-rate-limit.ts`: **60 requests per minute per client IP**, as a bucket of 60 that refills at one request per second.
+An anonymous call to `/api/mcp` or to a public tool on `/api/v1/tools/<name>` — one sent without an `Authorization` header — draws on the public agent API's bucket (`lib/public-agent-rate-limit.ts`).
 
-- **With Upstash:** the bucket is kept in Redis, so it holds across every server instance, and MCP and REST calls from one client draw on the same bucket. If an Upstash check fails or times out, the shop uses the in-memory bucket for the next 30 seconds instead of letting requests through unthrottled. `/api/mcp` also passes the global limiter in `proxy.ts`, and passes it first, so an MCP client meets that 20-per-10-seconds window before this bucket: a burst of more than 20 requests in 10 seconds is refused there although the bucket holds 60, and allowing one needs a change in `proxy.ts`, even at the default bucket size. REST tool calls have a dot in their path, so `proxy.ts` never sees them: for an anonymous call to a public tool, this bucket is the only limit (authenticated calls, and anonymous calls to other tools, meet the auth-attempt limit below instead).
-- **Without Upstash:** the same bucket — 60, then one per second — is held in each server instance's memory.
-- **Over the limit:** `429 Too Many Requests` with a `Retry-After` header, an `application/problem+json` body with the code `rate_limit_exceeded`, and `RateLimit-*` headers under the policy name `public-agent`.
+- **With Upstash:** the bucket is kept in Redis, so it holds across every server instance, and MCP and REST calls from one client draw on the same bucket. If an Upstash check fails or times out, the shop uses the in-memory bucket for the next 30 seconds instead of letting requests through unthrottled.
+- **Without Upstash:** the same bucket is held in each server instance's memory.
+- **`/api/mcp` meets the global limiter first.** With Upstash set, an MCP client passes `proxy.ts` before this bucket, so a burst larger than the global limiter's window allows is refused there although this bucket is larger. Allowing such a burst needs a change in `proxy.ts`.
+- **REST tool calls never reach `proxy.ts`** (their paths have a dot), so for an anonymous call to a public tool this bucket is the only limit.
 
-Calls that carry an `Authorization` header do not use this bucket: they count against a per-IP authentication-attempt limit instead (`lib/auth-attempt-rate-limit.ts`: 120 in a burst, then 2 per second, in memory), checked before the key is looked up. On REST, an anonymous call to a tool outside the public list counts against that limit too, before it is refused for lacking a key. The authentication-attempt limit keys on the same client address as the others, so self-hosted without `CARTWRIGHT_TRUST_PROXY_IP_HEADERS` every authenticated caller — every API key, your own scripts and agents included — shares one bucket of 120, then 2 per second, in each server instance's memory.
+A call that carries an `Authorization` header does not use this bucket; it meets the authentication-attempt limit instead, and so does an anonymous REST call to a tool outside the public list, before it is refused for lacking a key.
 
-## Customizing the Limits
+## Customizing the limits
 
-Each limit lives in its own file:
+Each limit lives in the engine, in the file below; change the value there.
 
-- **The global limiter:** `GLOBAL_API_RATE_LIMIT` and `GLOBAL_API_RATE_WINDOW_SECONDS` in `proxy.ts` at the root of your Cartwright shop. If you need different limits for different `/api` endpoints, apply specific rules there based on `req.nextUrl.pathname` — for the paths the proxy sees. A rule for a tool call never runs: tool-call paths have a dot, and the `matcher` keeps them out of `proxy.ts`.
-- **The public agent API (anonymous calls to `/api/mcp` and `/api/v1/tools/<name>`):** `lib/public-agent-rate-limit.ts`, not `proxy.ts`. `PUBLIC_AGENT_RATE_LIMIT` is the size of the bucket, in Upstash and in memory alike, and the number the `RateLimit-*` headers report; the refill of one request per second is set beside it (`Ratelimit.tokenBucket(1, "1 s", …)` and `refillRate: 1`). With Upstash set, `/api/mcp` meets the global limiter's 20 per 10 seconds first, so letting an MCP client send more than 20 requests in 10 seconds needs a change in `proxy.ts` too — even with the bucket at its default of 60. REST tool calls never reach `proxy.ts`, so for them this file alone sets the anonymous limit.
+- **The global limiter:** `GLOBAL_API_RATE_LIMIT` and `GLOBAL_API_RATE_WINDOW_SECONDS` in `proxy.ts` at the root of your Cartwright shop. For different limits per `/api` endpoint, apply rules there based on `req.nextUrl.pathname` — for the paths the proxy sees; a rule for a tool call never runs.
+- **The public agent API:** `PUBLIC_AGENT_RATE_LIMIT` in `lib/public-agent-rate-limit.ts` is the size of the bucket, in Upstash and in memory alike, and the number the `RateLimit-*` headers report. Its refill is set beside it, in the `Ratelimit.tokenBucket(…)` call and the in-memory bucket's `refillRate`.
 - **The authentication-attempt limit:** `AUTH_ATTEMPT_RATE_LIMIT` and the `refillRate` beside it in `lib/auth-attempt-rate-limit.ts`.
-- **The form limits below:** `lib/rate-limit.ts`.
-
-## Limits that work without Upstash
-
-The public forms carry their own limits, held in memory on each server instance, so they apply even when the Upstash variables are missing. Each is a bucket that starts full and refills slowly:
-
-| Form | Limit |
-|---|---|
-| Contact form (`/api/inquiries`) | 5 in a burst per client IP, then 1 per minute |
-| The contact form's AI answer (`/api/support/triage`), asked for before the message is sent | 3 in a burst per client IP, then 1 per minute. Over it, the form sends the message to a person without an AI answer |
-| Contact form attachments (`/api/contact/upload`, when `contactAttachments` is on) | 6 in a burst per client IP, then 1 every 2 minutes |
-| Customer sign-up (`/account/signup`), from v0.63.0 | 5 in a burst per client IP, then 1 every 5 minutes |
-| Magic-link sign-in | 3 in a burst per email address, then 1 every 20 minutes; from v0.63.0 also 10 in a burst per client IP, then 1 every 6 minutes. A client over that limit is sent nothing but sees the same "check your inbox", and its requests do not count against the address they name |
-| Password reset | 3 in a burst per email address, then 1 every 20 minutes; and 10 in a burst per client IP, then 1 every 6 minutes. A throttled request still answers "sent", so the form never reveals which addresses exist |
-| Password sign-in | 5 in a burst per email address, then 1 every 30 seconds; and 10 in a burst per client IP, then 1 every 12 seconds. A throttled attempt fails like a wrong password. From the release after v0.69.0 the per-client limit counts only a client the engine's trusted resolver can identify, like the magic link's; up to v0.69.0 it read the forwarding headers as the request sent them |
-
-The sign-up limit, from v0.63.0 the magic link's per-client limit, and from the release after v0.69.0 password sign-in's per-client limit, count per client IP as the engine's trusted resolver sees it: on Vercel, or self-hosted with `CARTWRIGHT_TRUST_PROXY_IP_HEADERS` set behind a proxy that overwrites the forwarding header. Without either, the shop cannot tell its visitors apart, so these limits stay off rather than throttle every customer through one shared bucket; password sign-in keeps its per-address limit. On sign-up, a typo or a refused submit does not use up an attempt.
-
-From v0.63.0, sign-up also has a hidden field that only a bot fills (the bot gets the normal success answer and no account is created), and refuses a form sent less than three seconds after it appeared, with a message — the person sends it again. A sign-up for an address that already has an account gets the same answer as a new one, so the form's answer no longer says who your customers are.
-
-From v0.63.0, the contact form — the message itself (with or without a database), the AI answer it asks for first and its attachments — and the password reset's per-IP limit key on the same trusted client address. Up to v0.62.0 they read the first address in the `X-Forwarded-For` header as the request sent it. Next.js fills that header with the connection's address only when a request has none, so on a self-hosted server without an overwriting proxy a client could send a new value with every request and never meet the limit. Unlike sign-up, they keep counting a visitor they cannot identify: such visitors share one bucket. On Vercel nothing changes.
-
-Self-hosted without `CARTWRIGHT_TRUST_PROXY_IP_HEADERS`, every visitor is in that shared bucket, with or without a proxy in front: the header is on every request either way, so it cannot tell a proxied server from one that clients reach directly. The whole shop then gets five contact messages and then one a minute, three AI answers and then one a minute (past that, each message goes to a person without an AI answer), six attachments and then one every two minutes, and ten password resets and then one every six minutes. A single client can use up any of them for everyone, while each throttled reset still answers "sent". That shared limit is the price of closing the hole, and it beats none: the contact form has no other spam brake. Password reset checks the visitor's limit before the address's, so a client already over its limit cannot use up the limits of other people's addresses.
-
-<Callout type="warn">
-**Self-hosted?** Engine v0.63.0 changes these limits for you, with or without a proxy. Behind a reverse proxy that overwrites `X-Forwarded-For`, set `CARTWRIGHT_TRUST_PROXY_IP_HEADERS` to `true` (or `1`) when you take it, and every visitor gets its own limit again.
-
-If clients reach the server directly, do not set the variable: the header is then the client's own, and anyone could forge it. Put a reverse proxy that overwrites the header in front (a TLS setup normally has one), then set it. Until then, these limits count all your visitors as one client: the contact form and password reset, the public agent API, the auth-attempt limit that API keys meet, and (with Upstash) the global limiter in `proxy.ts`. Sign-up's per-client limit switches off instead — see [Who counts as one client](#who-counts-as-one-client).
-</Callout>
-
-Because these limits live in memory, they reset on a redeploy and are counted per instance. Setting the Upstash variables does not change that: it turns on the global limiter in `proxy.ts` above, while the form limits stay in each instance's memory.
+- **The storefront AI chat's daily cap:** the `CARTWRIGHT_CHAT_DAILY_LIMIT` environment variable (a positive whole number; anything else keeps the default).
+- **The voice shop's minutes, per session and per day:** the voice shop settings in `/admin/integrations`.
+- **Tool calls for one message:** `MAX_TOOL_CALLS_PER_SESSION` (storefront) and `ADMIN_MAX_TOOL_CALLS_PER_SESSION` (admin) in `lib/ai/client.ts`.
+- **Open confirmations:** `MAX_PENDING_PER_OWNER` and `TTL_MS` in `lib/confirmation-tokens.ts`.
+- **Generations with v0:** `DAILY_MESSAGE_LIMIT` in `lib/v0/client.ts`.
+- **Review submission:** `plugins/reviews/api/submit.ts`.
+- **The cart line:** `MAX_CART_LINE_QUANTITY` in `lib/cart-limits.ts`.
+- **The chat's customer lookups:** `MAX_LOOKUPS_PER_SESSION` in `lib/tools/customer.ts`.
+- **Every other row:** its `createRateLimiter(…)` in `lib/rate-limit.ts`.
 
 ## Who counts as one client
 
-The global limiter in `proxy.ts`, the public agent API, the authentication-attempt limit and — from v0.63.0 — sign-up, the magic link's per-client limit, the contact form (its message, its AI answer and its attachments) and the password reset's per-IP limit — and, from the release after v0.69.0, password sign-in's per-client limit — all key on the same client address, resolved by `lib/trusted-client-ip.ts`:
+Every row keyed "per client IP" uses the same client address, resolved by `lib/trusted-client-ip.ts`:
 
 - **On Vercel** (`VERCEL=1`), it reads `X-Vercel-Forwarded-For`, or `X-Forwarded-For` when that is missing. Vercel overwrites these headers as requests come in, so there is nothing to configure.
 - **Self-hosted**, it reads `X-Forwarded-For` (or `X-Real-IP` when that is missing) only when `CARTWRIGHT_TRUST_PROXY_IP_HEADERS` is `true` or `1`. Surrounding whitespace is trimmed and case is ignored, so `TRUE` counts too; any other value, such as `yes` or `on`, does nothing — the variable then counts as unset.
 - **Set it only behind a reverse proxy that overwrites `X-Forwarded-For`.** The first address in the header is the one used, and only if it is a valid IPv4 or IPv6 address; anything else counts as the unknown client. A proxy that appends to the header leaves whatever the client sent at the front, and a client that reaches the server directly writes the header itself — either way, a client could pick a fresh bucket with every request.
-- **Without the variable** (self-hosted), every visitor is the same unknown client, with or without a proxy in front: the global limiter (when Upstash is set), the public agent API, the authentication-attempt limit (so every API key at once), the contact form's three limits and the password reset each count the whole shop in one bucket, and the sign-up limit, the magic link's per-client limit and (from the release after v0.69.0) password sign-in's per-client limit stay off. A server that clients reach directly has no per-visitor setting that cannot be forged — setting the variable there would trust the client's own header — so put an overwriting proxy in front first, then set it.
+- **Without the variable** (self-hosted), every visitor is the same unknown client, with or without a proxy in front: the header is on every request either way, so the engine cannot tell a proxied server from one that clients reach directly. The table's last column says what each limit does then. A limit that would throttle every customer through one shared bucket is switched off instead, or keyed on something else; the others count the whole shop as one client, so a single client can use one up for everyone. That shared bucket is the price of not trusting a header anyone could forge, and it beats none: the contact form has no other spam brake.
 
-From v0.63.0, a self-hosted server running in production (`NODE_ENV=production`, so not `pnpm dev`) without the variable logs a warning the first time a request needs a client's address, whether or not that request carries an `X-Forwarded-For` header. It is logged once per server process, not once per limit: `proxy.ts` and every engine route share one flag. A route a shop adds with `runtime = "edge"` runs in a sandbox of its own and may log it once more. It is not logged on Vercel (`VERCEL=1`), nor when `CARTWRIGHT_TRUST_PROXY_IP_HEADERS` is `true` or `1`; any other value counts as unset, and the warning is still logged. The line starts `[cartwright] Self-hosted without CARTWRIGHT_TRUST_PROXY_IP_HEADERS set to "true" or "1"`, names the limits that share a bucket — the contact form (its AI answer, its attachments and the message itself), password reset, the public agent API and the optional limit in `proxy.ts` — and ends `Logged once per server process; see docs/self-hosting.md.`
+<Callout type="warn">
+**Self-hosted?** Behind a reverse proxy that overwrites `X-Forwarded-For`, set `CARTWRIGHT_TRUST_PROXY_IP_HEADERS` to `true` (or `1`), and every visitor gets its own bucket again — the "Self-hosted with" column of [the table](#every-limit). If clients reach the server directly, do not set the variable: the header is then the client's own, and anyone could forge it. Put a reverse proxy that overwrites the header in front (a TLS setup normally has one), then set it. Until then, the "Self-hosted without it" column applies.
+</Callout>
+
+A self-hosted server running in production (`NODE_ENV=production`, so not `pnpm dev`) without the variable logs a warning the first time a request needs a client's address, whether or not that request carries an `X-Forwarded-For` header. It is logged once per server process, not once per limit: `proxy.ts` and every engine route share one flag. A route a shop adds with `runtime = "edge"` runs in a sandbox of its own and may log it once more. It is not logged on Vercel (`VERCEL=1`), nor when `CARTWRIGHT_TRUST_PROXY_IP_HEADERS` is `true` or `1`; any other value counts as unset, and the warning is still logged. The line starts `[cartwright] Self-hosted without CARTWRIGHT_TRUST_PROXY_IP_HEADERS set to "true" or "1"`, names the limits that share one bucket (the contact form, the public agent API, the voice shop's session start and the limit in `proxy.ts` — the storefront AI chat's per-client limit shares one too, but the line does not name it), names those that keep only their per-account limit, says sign-up has only its bot checks and review submission is limited per product, and ends `Logged once per server process; see docs/self-hosting.md.`
+
+## Changed in
+
+- **v0.63.0:** sign-up got its per-client limit and its bot checks, and an address that already has an account gets the same answer as a new one. The magic link got its per-client limit. The contact form's three limits and password reset's per-client limit key on the trusted client address; before, they read the first address in `X-Forwarded-For` as the request sent it, so self-hosted without an overwriting proxy a client could send a new value with every request. The startup warning was added.
+- **v0.69.1:** password sign-in's per-client limit keys on the trusted client address and is off without proxy trust; before, it read the forwarding headers as the request sent them.
+- **v0.70.0:** the storefront AI chat got its per-client limit and its daily cap; before, its only limit was keyed on the cart cookie, which the client sends itself. Placing an order got its per-client limit and the cart line its ceiling; before, one client could reserve a product's whole stock until the nightly reconcile gave unpaid orders back. Without proxy trust, password reset's per-client limit is off; before, it was one shared bucket, and once that was empty no customer got a reset mail while the page still said it was sent. Review submission and the voice shop's session start key on the trusted client address (review submission per product without proxy trust), and the warning line names the shared, per-account-only and bot-check-only limits.
