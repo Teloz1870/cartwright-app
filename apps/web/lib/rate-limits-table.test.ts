@@ -228,9 +228,11 @@ const limitPhrase = new RegExp(
 
 /**
  * An engine version, full (`v0.70.0`) or short (`v0.70`, `v1`). Not the product
- * v0 ("Generations with v0") and not a path segment (`/api/v1/tools`, `lib/v0/`).
+ * v0 ("Generations with v0", also when a full stop or a file extension follows it:
+ * "with v0.", `v0.ts`) and not a path segment (`/api/v1/tools`, `lib/v0/`). A `v0`
+ * counts as a version only when a digit, or a dot and a digit, follows it.
  */
-const VERSION = String.raw`(?<![\w/])v(?!0(?![.\d]))\d+(?:\.\d+)*(?![\w/])`;
+const VERSION = String.raw`(?<![\w/])v(?!0(?!\d|\.\d))\d+(?:\.\d+)*(?![\w/])`;
 const FULL_VERSION = /\bv\d+\.\d+\.\d+\b/g;
 
 const NOT_LIMITS = [
@@ -290,6 +292,8 @@ describe('the number guards themselves', () => {
   it('leave alone what only looks like a number', () => {
     const fine = [
       'Generations with v0',
+      'Generations with v0.',
+      'the builder in `v0.ts`',
       'calls to `/api/v1/tools/<name>`',
       '`DAILY_MESSAGE_LIMIT` in `lib/v0/client.ts`',
       'a valid IPv4 or IPv6 address',
@@ -322,6 +326,8 @@ describe('the number guards themselves', () => {
     const all = new RegExp(VERSION, 'g');
     expect('since v0.70, v1 and v0.70.0'.match(all)).toEqual(['v0.70', 'v1', 'v0.70.0']);
     expect('Generations with v0 at /api/v1/tools and lib/v0/client.ts'.match(all)).toBeNull();
+    expect('Generations with v0. The `v0.ts` source, v0, and v0: too.'.match(all)).toBeNull();
+    expect('since v0.7.'.match(all)).toEqual(['v0.7']);
   });
 });
 
