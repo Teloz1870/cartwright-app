@@ -258,7 +258,8 @@ describe('the rate-limit page is one table of the engine limits', () => {
 
   it('writes no number in digits outside the table, apart from a short list that are not limits', () => {
     // Phrase lists miss phrasings ("a burst of 60", "120 attempts", `q=60`), so
-    // any number in digits is refused here; versions are dated by the test below.
+    // any number in digits is refused here. Versions (dated by the test below) and
+    // the numbers of an ordered list are not counted.
     const notLimits = [
       'Next.js 16',
       '429',
@@ -270,8 +271,9 @@ describe('the rate-limit page is one table of the engine limits', () => {
     ];
     const offenders = proseLines()
       .map((line) => notLimits.reduce((rest, allowed) => rest.split(allowed).join(''), line))
-      .map((line) => line.replace(/\bv\d+\.\d+\.\d+\b/g, ''))
-      .filter((line) => /(?<![\w.-])\d+(?![\w.])/.test(line));
+      .map((line) => line.replace(/\bv\d+\.\d+\.\d+\b/g, '').replace(/^\s*\d+\.\s/, ''))
+      // A number ends a sentence as often as not: "a burst of 60." counts too.
+      .filter((line) => /(?<!\w|\w\.)\d+(?!\w|\.\w)/.test(line));
     expect(offenders).toEqual([]);
     // Spelled out, a number counts when a unit follows it: "sixty seconds", "three attempts".
     // "one" is left out: "one message", "one bucket" name a single thing, and "one per
