@@ -114,7 +114,7 @@ On `pass`, the escrow row transitions to `released` atomically (state-machine-gu
 
 ## Discovery surface
 
-The Agent Card endpoint is the discovery point, but Cartwright also publishes the paths below. Each one answers only while its gate is open; with the gate closed it answers `404`, the same as a path that does not exist.
+The Agent Card endpoint is the discovery point, but Cartwright also publishes the paths below. A path whose bullet names a gate answers only while that gate is open; with it closed it answers `404`.
 
 - `/.well-known/agent-card.json` — the same signed Agent Card as `GET /api/agent-card`, at the path the A2A ecosystem looks for it. Same gate: `features.a2a` on (compile-time), and `503 no_agent_card_configured` until a card is published.
 - `/.well-known/ard.json` — the shop's Agentic Resource Discovery (ARD v0.91) catalog of its agent resources. Gate: `mcpPublic` on.

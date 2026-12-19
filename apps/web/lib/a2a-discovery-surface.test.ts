@@ -64,6 +64,21 @@ describe('the A2A discovery surface matches the engine at v0.70.0', () => {
     if (gate) expect(bullet).toContain(`\`${gate}\``);
   });
 
+  it('names the two MCP server card aliases in the mcp.json bullet', () => {
+    const bullet = bulletFor(section, '/.well-known/mcp.json');
+    expect(bullet).toContain('`/.well-known/mcp`');
+    expect(bullet).toContain('`/.well-known/mcp/server-card.json`');
+  });
+
+  // /.well-known/ucp and /llms.txt have no gate at v0.70.0 (both answer on
+  // every shop), so no prose line may say each/every/all listed path 404s.
+  it('claims 404 only for gated paths, never for the whole list', () => {
+    const universal = section
+      .split('\n')
+      .filter((line) => !line.startsWith('- ') && /\b(each|every|all)\b[^.]*`?404`?/i.test(line));
+    expect(universal).toEqual([]);
+  });
+
   it('says /llms.txt is not gated', () => {
     expect(bulletFor(section, '/llms.txt')).toMatch(/no gate/i);
   });
