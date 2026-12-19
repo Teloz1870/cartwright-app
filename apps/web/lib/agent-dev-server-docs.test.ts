@@ -373,7 +373,8 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'a quoted header continued onto the next line': fence('bash', 'curl -s -H "X-Note: hello \\\nworld" "$BASE/api"'),
       // A word starts after `(`, `)`, `<` and `>` too.
       'a # straight after ) is a comment': fence('bash', '(curl -s "$BASE/en")# then pnpm dev'),
-      'a # that starts the next line is a comment': fence('bash', 'curl -s "$BASE/en"\n# then pnpm dev'),
+      // A line not continued ends any word: the quote left open by `'it\` closes there, and the next line's `#` is a comment.
+      "a # that starts the line after an open '…' is a comment": fence('bash', "echo 'it\\\n# then pnpm dev"),
       'fallback: a # straight after ; is a comment': fence('bash', 'X=$(date);# curl -s http://localhost:3001/'),
       // The fallback: a redirection's `&` does not cut, and a command keeps its `\`-continued lines together
       // when only a later line carries the unsupported form.
