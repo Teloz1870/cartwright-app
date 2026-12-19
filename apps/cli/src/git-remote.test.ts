@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { hasGitRemote } from "./scaffold.js";
@@ -22,7 +23,11 @@ import { hasGitRemote } from "./scaffold.js";
 
 const require = createRequire(import.meta.url);
 const TSX_CLI = join(dirname(require.resolve("tsx/package.json")), "dist", "cli.mjs");
-const SCAFFOLD = join(__dirname, "scaffold.ts");
+// A file URL, not a bare path: an ESM import of `C:\…\scaffold.ts` fails with
+// ERR_UNSUPPORTED_ESM_URL_SCHEME. tsx 4.22 happens to evaluate `-e` as CommonJS
+// (where a bare path works) and turns a file: URL back into a path itself, so
+// the URL is the one specifier that holds however tsx evaluates it.
+const SCAFFOLD = pathToFileURL(join(__dirname, "scaffold.ts")).href;
 
 const dirs: string[] = [];
 
@@ -65,9 +70,20 @@ describe("hasGitRemote", () => {
     const r = spawnSync(
       process.execPath,
       [TSX_CLI, "-e", `import { hasGitRemote } from ${JSON.stringify(SCAFFOLD)}; process.stdout.write(String(hasGitRemote(process.cwd())));`],
-      { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 },
+      {
+        cwd: dir,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 60_000,
+        // The runner's NODE_OPTIONS reach the child and every node it starts:
+        // --inspect alone prints two "Debugger listening" lines into the stderr
+        // the last assertion requires to be empty. undefined drops the key.
+        env: { ...process.env, NODE_OPTIONS: undefined },
+      },
     );
-    expect(r.status, r.stderr).toBe(0);
+    // status is null when the spawn failed or the timeout killed the child —
+    // then stderr is empty and only r.error (or r.signal) says what happened.
+    expect(r.status, r.status === null ? `no exit status: ${r.error?.message ?? `signal ${r.signal}`}` : r.stderr).toBe(0);
     expect(r.stdout).toBe("false");
     // Nothing at all: not git's complaint, not a stack.
     expect(r.stderr).toBe("");
