@@ -197,7 +197,7 @@ const bolt: Comparison = {
   rows: [
     { dimension: 'Zero-install start', cartwright: 'Needs Node + a terminal + an AI agent (a developer environment).', them: 'Unmatched — a full dev environment in the browser tab, nothing installed.' },
     { dimension: 'What you own afterwards', cartwright: 'A normal Next.js repo with a tested engine inside — yours from commit one.', them: 'Export/GitHub sync exists; the build workflow and environment live on the platform.' },
-    { dimension: 'Commerce depth', cartwright: 'Cart, Stripe checkout + webhooks, orders, VAT/Stripe Tax, shipping zones or a flat rate (shippingZones flag), GDPR, multi-currency — engine code, not generated on the fly.', them: 'AI-generated per project; payments and order flows are yours to assemble and harden.' },
+    { dimension: 'Commerce depth', cartwright: 'Cart, Stripe checkout + webhooks, orders, single-rate VAT, shipping zones or a flat rate (shippingZones flag), GDPR, multi-currency — engine code, not generated on the fly.', them: 'AI-generated per project; payments and order flows are yours to assemble and harden.' },
     { dimension: 'AI model & metering', cartwright: 'Bring your own agent and API key; the engine meters nothing.', them: 'Built-in agent, token/credit-metered subscription.' },
     { dimension: 'Production posture', cartwright: 'Deploys as a standard Next.js app (Vercel etc.) with a real migration/versioning story.', them: 'Deploys exist, but hardening an AI-generated codebase for production is on you.' },
   ],
@@ -300,7 +300,7 @@ export const LOVABLE: Comparison = {
     {
       dimension: 'Commerce out of the box',
       cartwright:
-        'A real engine: products, cart, Stripe checkout, orders, VAT/Stripe Tax, shipping zones or a flat rate (shippingZones flag), GDPR tooling, multi-currency — flags, not prompts.',
+        'A real engine: products, cart, Stripe checkout, orders, single-rate VAT, shipping zones or a flat rate (shippingZones flag), GDPR tooling, multi-currency — flags, not prompts.',
       them: 'Payments can be added via integrations, but there is no dedicated commerce engine underneath the generated app.',
     },
     {

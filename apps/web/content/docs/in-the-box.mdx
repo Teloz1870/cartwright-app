@@ -83,9 +83,9 @@ The MCP server at `/api/mcp` exposes a typed tool registry to external agents �
 
 `FIRECRAWL_API_KEY` powers three things. `lib/scrape/` scrapes product data from a URL into a structured product (`/admin/produkter/scrape`). `lib/design-import/` pulls a colour palette from any site into a live theme (`/admin/design-import`). And **Hoptify** (`/admin/hoptify`, `--profile full` only — the module is pruned from the default profile) is the tongue-in-cheek "import from Shopify" onboarding — with a key it lifts your palette and brings products across from the product URLs you list, fail-soft to a demo otherwise. Design import and Hoptify are default-off flags (`designImport`, `hoptify`), so an upgrade adds nothing visible until you turn them on; the product scraper needs only an admin sign-in.
 
-## Tax & VAT → Stripe Tax (or built-in)
+## Tax & VAT → one built-in rate
 
-`stripeTax` toggles between managed multi-country VAT via Stripe Tax (EU OSS, VAT-ID validation, invoicing) and the built-in single-rate (`policies.vatRatePct`, `pricesIncludeVat`). VAT is computed correctly at checkout either way; configured in `/admin/integrations`.
+Checkout, orders and receipts charge VAT at the shop's single rate (`policies.vatRatePct`, with `pricesIncludeVat` saying whether prices already include it), and every order keeps the VAT it was charged. Multi-country VAT is not in the box yet: the `stripeTax` flag exists, but only the invoicing module reads it and nothing calls that module, so turning it on changes nothing — `/admin/features` marks it not implemented.
 
 ## Shipping & fulfillment → shipping zones or a flat rate + dropship routing
 

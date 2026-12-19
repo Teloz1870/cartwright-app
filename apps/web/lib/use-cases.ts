@@ -63,17 +63,17 @@ const multiCurrencyEu: UseCase = {
   description:
     'Sell across Europe in multiple currencies and languages: charge in the customer’s currency with an order-time FX snapshot, plus per-locale routing, hreflang, and content translation.',
   answer:
-    'A European shop usually needs to show and charge in several currencies and speak several languages. Cartwright handles both natively: turn on multi-currency to charge in the customer’s selected currency (a Stripe presentment-currency charge with the FX rate snapshotted on the order), and declare your locales in one config line to get per-locale routes, automatic hreflang, and per-entity content translation. VAT is handled by Stripe Tax (EU OSS) or a built-in single rate.',
+    'A European shop usually needs to show and charge in several currencies and speak several languages. Cartwright handles both natively: turn on multi-currency to charge in the customer’s selected currency (a Stripe presentment-currency charge with the FX rate snapshotted on the order), and declare your locales in one config line to get per-locale routes, automatic hreflang, and per-entity content translation. VAT is charged at one built-in rate for the shop; per-country OSS rates are not in the box yet.',
   points: [
     { heading: 'Who it’s for', body: 'EU/Nordic merchants selling cross-border who need DKK/EUR/USD and Danish/English/German from day one.' },
     { heading: 'Charge, don’t just display', body: 'Multi-currency charges in the customer’s currency and records currency + FX rate on the order for clean receipts, refunds, and accounting.' },
     { heading: 'Languages + hreflang', body: 'Add a locale in brand.config; routes and hreflang appear automatically, and products, categories, pages, services, and posts are translatable.' },
-    { heading: 'VAT', body: 'Stripe Tax for managed multi-country VAT (EU OSS, VAT-ID, invoicing), or the built-in single rate — correct at checkout either way.' },
+    { heading: 'VAT', body: 'One built-in rate for the shop, charged at checkout and kept on every order. Multi-country VAT (EU OSS) is not in the box yet.' },
   ],
   faq: [
     { q: 'Does Cartwright actually charge in the customer’s currency?', a: 'Yes — with multi-currency enabled, the Stripe PaymentIntent is created in the customer’s presentment currency with the converted amount, and the order snapshots the currency and FX rate.' },
     { q: 'How do I add a language?', a: 'Add the locale to the `locales` array in brand.config.ts. Routing and hreflang update automatically, and the translation admin covers products, categories, pages, services, and blog posts.' },
-    { q: 'How is EU VAT handled?', a: 'Via Stripe Tax for managed multi-country VAT (EU OSS, VAT-ID, invoicing), or a built-in single rate if you prefer.' },
+    { q: 'How is EU VAT handled?', a: 'At one built-in rate for the shop (`policies.vatRatePct`), charged at checkout and kept on each order. Per-country OSS rates are not in the box yet; the `stripeTax` flag is reserved for that and does nothing today.' },
   ],
 };
 
