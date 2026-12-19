@@ -46,27 +46,32 @@ function surfaces(): string[] {
 
 /**
  * Any spelling: "Stripe Tax", "VAT/Stripe Tax", "stripeTax", "stripe_tax",
- * "Stripe-Tax", "Stripe's tax" (also escaped or as an HTML entity),
- * "**Stripe** Tax", "Stripe{' '}Tax", "Stripe&nbsp;Tax", the two words split
- * over a line break, Stripe's `automatic_tax` and a stripe.com/tax link.
+ * "Stripe-Tax", "Stripe's tax" (also escaped, as an HTML entity or as the
+ * `\u2019` source escape this site writes in TS strings), "**Stripe** Tax",
+ * "Stripe{' '}Tax", "Stripe&nbsp;Tax" (or `\u00a0`), the two words split over
+ * a line break, Stripe's `automatic_tax` and a stripe.com/tax link.
  */
 const MENTION =
-  /stripe(?:(?:\\?['’]|&apos;|&#0?39;|&rsquo;)s)?(?:[\s_*`~-]|&nbsp;|\{\s*['"`]\s*['"`]\s*\})*tax|automatic[\s_-]*tax|stripe\.com\/[\w/-]*tax/gi;
-/** What a clause must say for a mention to be honest while the flag is unwired. */
-const NOT_WIRED = /not in the box yet|does nothing|changes nothing|not implemented|not wired|reserved for/i;
+  /stripe(?:(?:\\?['’]|\\u(?:2019|0027)|&apos;|&#0?39;|&rsquo;)s)?(?:[\s_*`~-]|&nbsp;|\\u00a0|\{\s*['"`](?:\s|\\u00a0)*['"`]\s*\})*tax|automatic[\s_-]*tax|stripe\.com\/[\w/-]*tax/gi;
+/**
+ * What a clause must say for a mention to be honest while the flag is unwired.
+ * Not "reserved for": "Stripe Tax is reserved for Plus" is a promise.
+ */
+const NOT_WIRED = /not in the box yet|does nothing|changes nothing|not implemented|not wired/i;
 
 /**
  * The clause a match sits in: it ends at `.`, `!`, `?`, `;` or `:` before
- * whitespace (closing quotes and emphasis may sit between) and at every line
- * break. `;` and `:` count so that "OSS is not in the box yet; Stripe Tax
- * handles it" cannot borrow its caveat from the clause before. The line break
+ * whitespace, `,`, `}` or `<` (closing quotes and emphasis may sit between, so
+ * `['… not implemented.', 'Stripe Tax …']` on one line is two clauses) and at
+ * every line break. `;` and `:` count so that "OSS is not in the box yet;
+ * Stripe Tax handles it" cannot borrow its caveat from the clause before. The line break
  * is deliberate: in code one blank-line block can be a whole array
  * of comparison rows, and in a list or a table the next row is not this one's
  * caveat. A caveat wrapped onto the next line does not count — keep it on the
  * line that names Stripe Tax.
  */
 function clause(src: string, at: number): string {
-  const END = /[.!?;:](?=['"`’”)\]*_]*(?:\s|$))|\n/g;
+  const END = /[.!?;:](?=['"`’”)\]*_]*(?:[\s,}<]|$))|\n/g;
   let start = 0;
   let end = src.length;
   for (const m of src.matchAll(END)) {
@@ -86,6 +91,16 @@ function promises(src: string): { at: number; text: string }[] {
     if (!NOT_WIRED.test(clause(src, m.index!))) found.push({ at: m.index!, text: src.slice(m.index!, m.index! + 60) });
   }
   return found;
+}
+
+/**
+ * `stripeTax.implemented` as the engine manifest's property line says it. A
+ * comment that names the old value ("was implemented: false") does not count.
+ */
+function manifestImplemented(manifest: string): boolean | null {
+  const entry = /\n {2}stripeTax: \{([\s\S]*?)\n {2}\},/.exec(manifest);
+  const value = entry && /^\s*implemented:\s*(true|false)\b/m.exec(entry[1]);
+  return value ? value[1] === 'true' : null;
 }
 
 function lineOf(src: string, at: number): number {
@@ -122,6 +137,10 @@ describe('Stripe Tax claims stay honest', () => {
       "VAT via Stripe{' '}Tax",
       'VAT via Stripe&nbsp;Tax',
       'VAT via Stripe\u00a0Tax',
+      // The source escapes as written in a TS string (backslash-u in the file).
+      'VAT via Stripe\\u00a0Tax',
+      'VAT via Stripe\\u2019s tax engine',
+      "VAT via Stripe{'\\u00a0'}Tax",
       'checkout sets `automatic_tax` on the session',
       'see [OSS](https://stripe.com/tax)',
     ]) {
@@ -139,6 +158,12 @@ describe('Stripe Tax claims stay honest', () => {
       'Per-country OSS is not in the box yet; the `stripeTax` flag handles it.',
       'Subscriptions are not implemented: Stripe Tax handles OSS.',
       '- VAT via Stripe Tax\n- Pickup rates: not implemented',
+      // One-line arrays and JSX: the item before is not this one's caveat.
+      "['Pickup points are not implemented.', 'Stripe Tax handles EU VAT.']",
+      "{'Pickup points are not implemented.'} Stripe Tax handles EU VAT.",
+      '<p>Pickup points are not implemented.</p><p>Stripe Tax handles EU VAT.</p>',
+      // Gating a live feature to a plan or region is a promise, not a caveat.
+      'Managed VAT via Stripe Tax is reserved for Cartwright Plus.',
     ]) {
       expect(promises(line).length, line).toBe(1);
     }
@@ -153,14 +178,20 @@ describe('Stripe Tax claims stay honest', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('reads the manifest property line, not a comment that names the old value', () => {
+    const entry = (body: string) => `\n  stripeTax: {\n    label: "Stripe Tax (VAT)",\n${body}\n  },\n  subscriptions: {\n    implemented: true,\n  },\n`;
+    expect(manifestImplemented(entry('    implemented: false,'))).toBe(false);
+    expect(manifestImplemented(entry('    // was implemented: false (#904)\n    implemented: true,'))).toBe(true);
+    expect(manifestImplemented(entry('    label2: "x",'))).toBeNull();
+  });
+
   it("matches the engine manifest when $CARTWRIGHT_ENGINE_DIR names an engine checkout", () => {
     const dir = process.env.CARTWRIGHT_ENGINE_DIR;
     if (!dir) return; // CI has no engine checkout; the pin above names #904.
     const manifest = join(dir, 'lib/feature-flags/manifest.ts');
     expect(existsSync(manifest), `${manifest} is missing`).toBe(true);
-    const entry = /\n {2}stripeTax: \{([\s\S]*?)\n {2}\},/.exec(readFileSync(manifest, 'utf8'));
-    expect(entry, `no stripeTax entry in ${manifest}`).not.toBeNull();
-    const implemented = !/\bimplemented:\s*false\b/.test(entry![1]);
+    const implemented = manifestImplemented(readFileSync(manifest, 'utf8'));
+    expect(implemented, `no stripeTax.implemented line in ${manifest}`).not.toBeNull();
     expect(
       implemented,
       `${manifest} says stripeTax implemented=${implemented}: update STRIPE_TAX_IMPLEMENTED and this rule, or point CARTWRIGHT_ENGINE_DIR at engine main`,
