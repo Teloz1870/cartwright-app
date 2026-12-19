@@ -44,7 +44,7 @@ The table describes engine v0.70.0. It lists every limit on how often or how muc
 | Tool calls the storefront AI chat makes for one message | 20 per message | memory | per message | per message | per message |
 | Customer lookups the storefront AI chat makes (`customer.lookup_by_email`, `customer.lookup_by_phone`) | 5 per chat session | memory | per chat session | per chat session | per chat session |
 | Voice shop session start (`/api/live/token`) | 3 in a burst, then 1 every 20 minutes | memory | per client IP | per client IP | one bucket for the whole shop |
-| Voice shop minutes, per session | 5 minutes per session by default, set in `/admin/integrations` | not counted: the session's token expires | per voice session | per voice session | per voice session |
+| Voice shop minutes, per session | 5 minutes per session by default, set in `/admin/integrations` | not counted: the voice overlay closes the session when its countdown ends; the token only stops a new session starting after that time | per voice session | per voice session | per voice session |
 | Voice shop minutes, per day | 60 minutes per UTC day by default, set in `/admin/integrations` | database | whole shop | whole shop | whole shop |
 | Orders and changes waiting for a confirmation click (storefront AI chat, voice shop, admin AI chat, in-place editing) | 5 open at a time, each for up to 5 minutes | memory | per cart cookie in the storefront, per admin account in the admin | per cart cookie in the storefront, per admin account in the admin | per cart cookie in the storefront, per admin account in the admin |
 | Placing an order (checkout) | 5 in a burst, then 1 every 2 minutes | memory | per client IP | per client IP | off |
@@ -64,7 +64,7 @@ Where a limit is kept in memory, it is counted per server instance and starts ov
 - **The contact form's three endpoints, review submission, the voice session start, the admin AI chat and the data export:** `429` with `Retry-After` and a JSON message. When the contact form's AI answer is refused, the form sends the message to a person without one.
 - **The storefront AI chat:** a "try again" answer in the visitor's language; no model is called.
 - **Tool calls for one message, and a confirmation over the open limit:** the tool call is refused, and the model is told why. The voice shop and in-place editing answer a confirmation over the limit with `429` and a JSON message instead.
-- **The voice shop's minutes per session:** the voice session ends.
+- **The voice shop's minutes per session:** the voice overlay ends the session; the server does not cut a session that ignores the countdown.
 - **Generations with v0:** the generation is refused with a message until the next UTC day.
 - **Sign-up, password sign-in and checkout:** a message on the form. A throttled password sign-in fails like a wrong password, and a typo or a refused sign-up does not use up an attempt.
 - **Password reset, both limits, and the magic link's per-client limit:** nothing visible. The page answers as if the mail was sent, so it never reveals which addresses exist; the mail is skipped. Where the per-client limit runs, it is checked before the per-address one, so a client already over its own limit cannot use up other people's addresses. Password sign-in checks both of its limits on every attempt instead.

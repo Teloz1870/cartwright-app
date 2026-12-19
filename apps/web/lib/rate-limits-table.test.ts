@@ -15,7 +15,8 @@ import { join } from 'node:path';
  */
 const PAGE = join(__dirname, '..', 'content/docs/features/api-rate-limiting.mdx');
 
-type Row = { size: string; vercel: string; trusted: string; untrusted: string };
+// countedIn is pinned only where the engine's mechanism is easy to misread.
+type Row = { size: string; countedIn?: string; vercel: string; trusted: string; untrusted: string };
 
 const IP = 'per client IP';
 const SHARED = 'one bucket for the whole shop';
@@ -106,10 +107,14 @@ const ENGINE_V0_70_0: Record<string, Row> = {
   'Voice shop session start (`/api/live/token`)': {
     size: '3 in a burst, then 1 every 20 minutes', vercel: IP, trusted: IP, untrusted: SHARED,
   },
-  // lib/voice/settings.ts:66, :120-121; app/api/live/token/route.ts:128-130 (the token's
-  // newSessionExpireTime); app/admin/integrations/actions.ts:1069-1085 (1 to 60)
+  // lib/voice/settings.ts:66, :120-121; app/admin/integrations/actions.ts:1069-1085 (1 to 60).
+  // The minutes go into the token's newSessionExpireTime (app/api/live/token/route.ts:127-130),
+  // which only bounds when a new session may start; expireTime is a fixed 60 s. The session is
+  // ended by the browser's countdown (components/voice/VoiceShopOverlay.tsx:132-138).
   'Voice shop minutes, per session': {
     size: '5 minutes per session by default, set in `/admin/integrations`',
+    countedIn:
+      'not counted: the voice overlay closes the session when its countdown ends; the token only stops a new session starting after that time',
     vercel: 'per voice session', trusted: 'per voice session', untrusted: 'per voice session',
   },
   // lib/voice/settings.ts:67, :122-123, :153-161, :257-266 (UTC date)
@@ -216,8 +221,10 @@ describe('the rate-limit page is one table of the engine limits', () => {
   });
 
   it("gives each limit the engine's size and keying", () => {
-    for (const [name, size, , vercel, trusted, untrusted] of table.rows) {
-      expect({ name, size, vercel, trusted, untrusted }).toEqual({ name, ...ENGINE_V0_70_0[name] });
+    for (const [name, size, countedIn, vercel, trusted, untrusted] of table.rows) {
+      const engine = ENGINE_V0_70_0[name];
+      const pinned = engine?.countedIn === undefined ? {} : { countedIn };
+      expect({ name, size, ...pinned, vercel, trusted, untrusted }).toEqual({ name, ...engine });
     }
   });
 
