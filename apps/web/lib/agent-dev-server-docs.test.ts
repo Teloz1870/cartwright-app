@@ -309,7 +309,7 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'a "$(…)" with a quote inside': fence('bash', 'curl -s "$BASE/en" -d "$(printf \'"\')"; curl -s http://localhost:3001/'),
       "an ANSI-C $'…' with an escaped quote": fence('bash', "curl -s \"$BASE/en\" -d $'it\\'s'; curl -s http://localhost:3001/"),
       'a "`…`" with a quote inside': fence('bash', 'curl -s "$BASE/en" -d "`printf \'"\'`"; curl -s http://localhost:3001/'),
-      // The fallback reads no comment where a quote or `\` stands before the `#`, so nothing after it hides.
+      // The fallback drops no comment where a quote or `\` stands before the `#` in the command; it cuts there instead.
       'fallback: a quoted # hides nothing': fence('bash', 'X=$(date) && echo " #"; curl -s http://localhost:3001/'),
       'fallback: an escaped space before # hides nothing': fence('bash', 'X=$(date) \\ #; curl -s http://localhost:3001/'),
       'fallback: a lone & still cuts': fence('bash', 'curl -s "$BASE/en" -d "$(true)" & curl -s http://localhost:3001/'),
