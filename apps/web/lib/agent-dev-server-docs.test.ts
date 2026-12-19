@@ -321,6 +321,9 @@ describe('agent runbooks start the dev server like the rules files', () => {
       // So is a quoted one: a closing quote leaves the word going, and a quoted `>` is no redirection.
       'a # straight after a closing quote starts no comment': fence('bash', 'echo "$BASE"#; curl -s http://localhost:3001/'),
       'a quoted > before & is no redirection': fence('bash', 'echo "$BASE" ">"& curl -s http://localhost:3001/'),
+      // After `>` and its target, quoted or escaped, an `&` is a separator again.
+      'a quoted redirection target before &': fence('bash', 'echo "$BASE" >"x"& curl -s http://localhost:3001/'),
+      'an escaped redirection target before &': fence('bash', String.raw`echo "$BASE" >\x& curl -s http://localhost:3001/`),
       // A line continues only on an unescaped `\` at its very end, and bash drops that `\`-newline outright.
       'a \\ then a space at the end of a line continues nothing': fence('bash', 'echo "$BASE" \\ \ncurl -s http://localhost:3001/'),
       'a # mid-word on a continued line starts no comment': fence('bash', 'echo "$BASE"\\\n#; curl -s http://localhost:3001/'),
@@ -369,7 +372,8 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'a $# is no comment': fence('bash', 'curl -s -d n=$# "$BASE/api"'),
       'a quoted header continued onto the next line': fence('bash', 'curl -s -H "X-Note: hello \\\nworld" "$BASE/api"'),
       // A word starts after `(`, `)`, `<` and `>` too.
-      'a # straight after ) is a comment': fence('bash', '(curl -s "$BASE/en")# curl -s http://localhost:3001/'),
+      'a # straight after ) is a comment': fence('bash', '(curl -s "$BASE/en")# then pnpm dev'),
+      'a # that starts the next line is a comment': fence('bash', 'curl -s "$BASE/en"\n# then pnpm dev'),
       'fallback: a # straight after ; is a comment': fence('bash', 'X=$(date);# curl -s http://localhost:3001/'),
       // The fallback: a redirection's `&` does not cut, and a command keeps its `\`-continued lines together
       // when only a later line carries the unsupported form.
