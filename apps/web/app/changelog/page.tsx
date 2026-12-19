@@ -38,6 +38,30 @@ type Release = {
 // FALLBACK_ENGINE_VERSION (lib/engine.ts), which the template-bump PR moves.
 const RELEASES: Release[] = [
   {
+    engine: 'v0.70.0',
+    date: 'December 2026',
+    title: 'Next.js 16.5.2, limits a script cannot reset, and WooCommerce imports that bring their images',
+    description: (
+      <>
+        A security and migration release — <strong>upgrade</strong>. Next.js moves to 16.5.2, which fixes five high
+        and three moderate upstream advisories; one of them can crash a self-hosted shop&rsquo;s image optimiser with a
+        single request (CW-2026-021, high upstream). The storefront AI chat and checkout get limits a script cannot reset
+        by changing its cookie (CW-2026-019, moderate), and every stored client address is one the caller cannot set
+        (CW-2026-020, low). No schema change: no <code>pnpm db:push</code> is needed. Self-hosted behind a proxy that
+        overwrites <code>X-Forwarded-For</code>? Set <code>CARTWRIGHT_TRUST_PROXY_IP_HEADERS=true</code>; on Vercel there
+        is nothing to do.
+      </>
+    ),
+    icon: <ShieldCheck className="w-5 h-5 text-cw-terracotta" />,
+    features: [
+      'Next.js 16.5.2 (CW-2026-021, high upstream): a self-hosted shop’s image optimiser could be crashed by one request for a crafted PNG from any *.public.blob.vercel-storage.com host, and next/font/google under Turbopack trusted compromised certificate authorities while building. A shop on Vercel is exposed to a Server Action redirect advisory only if the path it redirects to is itself redirected off-site to a host an attacker controls. The other five advisories need a route, build directory, proxy matcher or <Link> the engine does not ship.',
+      'The storefront AI chat calls the shop’s paid model for anonymous visitors, and its only limit was keyed on the cart cookie, which a visitor sets. It now also limits each client by an address it cannot choose (30 messages, then one every 4 seconds) and counts every message against a shop-wide daily cap — 1000 a day unless you set CARTWRIGHT_CHAT_DAILY_LIMIT (CW-2026-019, moderate).',
+      'A script could reserve a product’s whole stock with orders it never paid. A cart line now holds at most 999 of a product, and one client can place 5 orders in a row, then one every 2 minutes; a customer who hits a limit gets a calm message in their language (CW-2026-019). Self-hosted without CARTWRIGHT_TRUST_PROXY_IP_HEADERS, checkout has no per-client limit.',
+      'Consent records, audit rows (the storefront chat’s included), OAuth client registrations, reviews and the voice shop’s session start now read the client address the way the rate limits do, so a caller can no longer file a stored row under an address — or any text — it chose (CW-2026-020, low). Password reset mails keep arriving on a self-hosted shop without proxy trust.',
+      'Migrating from WooCommerce: pnpm woo:import --apply now copies each product’s images (it needs BLOB_READ_WRITE_TOKEN, or --skip-media), keeps its hold on the run through a long image import, /admin/migration lists more of what it found, IndexNow pings a page or post at the address it is served at, and an old address stored twice is always served by the same entry.',
+    ],
+  },
+  {
     engine: 'v0.69.1',
     date: 'December 2026',
     title: 'A security patch for self-hosted shops: password login is throttled by an address the client cannot set',
