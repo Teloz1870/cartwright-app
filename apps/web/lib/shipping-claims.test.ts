@@ -67,6 +67,13 @@ const FLAT_CLAIM = /\b(?:is|charges|pays) (?:a |the |the shop's |the cart's )?fl
  * rate were all the engine could charge.
  */
 const FLAT_LISTED = /flat[- ](?:rate[- ])?shipping/i;
+/**
+ * The flat rate named as THE default shipping cost. Until 2026-12-19 the
+ * brand.config schema page documented `shippingDefaultDkk` as "default
+ * shipping cost", as if it were what every order pays; it is what an order
+ * pays with `shippingZones` off or no zone for the shop's country.
+ */
+const DEFAULT_SHIPPING = /\b(?:default|standard|base|fixed) (?:shipping|delivery)\b/i;
 /** A paragraph about shipping at all: no such paragraph may describe pickup rates. */
 const SHIPPING_TOPIC = new RegExp(`${MENTION.source}|shipping|delivery|flat rate`, 'i');
 
@@ -191,6 +198,28 @@ describe('shipping-zone claims stay honest', () => {
         .split('\n')
         .forEach((line, n) => {
           if (FLAT_LISTED.test(line) && !/shippingZones/.test(line)) offenders.push(`${rel}:${n + 1}`);
+        });
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('catches the flat rate named as the default shipping cost', () => {
+    const old = '  shippingDefaultDkk: number        // in øre — default shipping cost';
+    expect(DEFAULT_SHIPPING.test(old)).toBe(true);
+    expect(/shippingZones/.test(old)).toBe(false);
+    expect(DEFAULT_SHIPPING.test('the standard delivery fee')).toBe(true);
+    expect(DEFAULT_SHIPPING.test("flat rate: charged when shippingZones is off")).toBe(false);
+  });
+
+  it('never names a default shipping cost without `shippingZones` on the same line', () => {
+    // The line, as above: in a config block every field is one line of one
+    // blank-line block, so a neighbouring field's comment could supply the flag.
+    const offenders: string[] = [];
+    for (const rel of files) {
+      readFileSync(join(ROOT, rel), 'utf8')
+        .split('\n')
+        .forEach((line, n) => {
+          if (DEFAULT_SHIPPING.test(line) && !/shippingZones/.test(line)) offenders.push(`${rel}:${n + 1}`);
         });
     }
     expect(offenders).toEqual([]);

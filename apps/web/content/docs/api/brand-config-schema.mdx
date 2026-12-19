@@ -65,12 +65,14 @@ features: {
 
 ```ts
 policies: {
-  shippingFreeThresholdDkk: number  // in øre — value above which shipping is free
-  shippingDefaultDkk: number        // in øre — default shipping cost
+  shippingFreeThresholdDkk: number  // in øre — subtotal from which the flat rate is free (not the shippingZones rates)
+  shippingDefaultDkk: number        // in øre — flat rate: charged when shippingZones is off or no zone covers the shop's country
   returnDays: number                // return window in days
   currency: string                  // ISO-4217 — "DKK", "EUR", "USD", etc.
 }
 ```
+
+These two fields are the flat rate, not the whole story. With `shippingZones` on (in `/admin/features`), the zones and rates set up in `/admin/shipping` price shipping instead — in the cart, at checkout, for agent checkouts and in the product page's structured data — and each rate carries its own optional free-shipping threshold. An order pays the flat rate only when the flag is off, or when no zone for the shop's country (`policies.country`) has a rate to charge. If the zones cannot be read, checkout refuses the order rather than fall back to the flat rate.
 
 All monetary values in cartwright are in **smallest currency unit** (øre for DKK, cents for USD/EUR) to avoid floating-point math.
 
