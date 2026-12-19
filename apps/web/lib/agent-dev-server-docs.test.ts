@@ -145,8 +145,9 @@ function tokenize(lines: string[]): string[] | null {
       if (quoted) {
         if (c === '"') stack.pop();
         else if (c === '\\') {
-          if (i === line.length - 1) return null;
-          f.cur += c + line[++i];
+          // At the end of a line this leaves the quote open, which the end of the line refuses.
+          f.cur += line.slice(i, i + 2);
+          i++;
           continue;
         }
         f.cur += c;
@@ -174,10 +175,8 @@ function tokenize(lines: string[]): string[] | null {
         f.wordStart = false;
         continue;
       }
-      if (c === '#' && f.wordStart) {
-        if (inner) return null;
-        break;
-      }
+      // Inside `$(…)` the comment hides its `)`, which the end of the line refuses.
+      if (c === '#' && f.wordStart) break;
       // Inside `$(…)` a case pattern's `)` would close it early, so `case` is refused there.
       if (inner && (c === '(' || (f.wordStart && at(/case(?![\w-])/y, line, i)))) return null;
       if (c === ')' && inner) {
