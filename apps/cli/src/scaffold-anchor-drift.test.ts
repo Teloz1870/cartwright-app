@@ -152,15 +152,28 @@ function anchorGateVerdict(input: {
   };
 }
 
+/**
+ * The environment every git call in this file runs with: the caller's, minus
+ * every `GIT_*` variable. A git hook exports `GIT_DIR` (absolute in a worktree)
+ * and `GIT_INDEX_FILE`, and git honours them over `-C <dir>` — so without this a
+ * run from a pre-commit hook read the caller's repo instead of `<dir>`, and the
+ * fixture below committed into it (and re-entered the hook). Measured 2026-12-19.
+ */
+function isolatedGitEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+}
+
 /** Reads the tag from a local engine checkout; never touches the network. */
 function engineTagState(dir: string | undefined, ref: string): EngineTag {
   if (!dir) return "unknown";
   const res = spawnSync("git", ["-C", dir, "tag", "--list", ref], {
     encoding: "utf8",
+    env: isolatedGitEnv(),
     stdio: ["ignore", "pipe", "pipe"],
   });
   if (res.status !== 0) return "unknown"; // not a git repo, git missing, …
-  return res.stdout.split("\n").some((t) => t.trim() === ref) ? "present" : "absent";
+  const tags = res.stdout.split("\n").map((t) => t.trim()).filter(Boolean);
+  return tags.includes(ref) ? "present" : "absent";
 }
 
 const files = new Map<NeededFile, string>();
@@ -538,16 +551,31 @@ describe("anchor-drift gate: when it runs, fails or skips", () => {
     }
   });
 
-  it("reads the tag from a local engine checkout without the network", () => {
+  /**
+   * A throwaway repo with the given tags. Isolated from the caller's git state
+   * (`GIT_*` stripped, no global/system config, no hooks), and every step must
+   * succeed — a silently failed commit would turn "present" into a false red.
+   */
+  function taggedRepo(tags: string[]): string {
     const dir = mkdtempSync(join(tmpdir(), "cw-anchor-tags-"));
+    const env = { ...isolatedGitEnv(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+    const git = (...args: string[]) => {
+      const res = spawnSync(
+        "git",
+        ["-C", dir, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "tag.gpgSign=false", ...args],
+        { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+      expect(res.status, `git ${args.join(" ")}: ${res.stderr}`).toBe(0);
+    };
+    git("init", "-q");
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x");
+    for (const tag of tags) git("tag", tag);
+    return dir;
+  }
+
+  it("reads the tag from a local engine checkout without the network", () => {
+    const dir = taggedRepo(["v1.2.3"]);
     try {
-      const git = (...args: string[]) =>
-        spawnSync("git", ["-C", dir, "-c", "commit.gpgsign=false", "-c", "tag.gpgSign=false", ...args], {
-          stdio: "ignore",
-        });
-      git("init", "-q");
-      git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x");
-      git("tag", "v1.2.3");
       expect(engineTagState(dir, "v1.2.3")).toBe("present");
       // "v1.2" must not match "v1.2.3": the answer is about the exact tag.
       expect(engineTagState(dir, "v1.2")).toBe("absent");
@@ -556,6 +584,23 @@ describe("anchor-drift gate: when it runs, fails or skips", () => {
       expect(engineTagState(join(dir, "no-such-dir"), ref)).toBe("unknown");
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores a GIT_DIR / GIT_INDEX_FILE a git hook exported — it neither reads nor writes the caller's repo", () => {
+    // The caller's repo, as a pre-commit hook in a worktree would export it.
+    const caller = taggedRepo([]);
+    let dir: string | undefined;
+    try {
+      vi.stubEnv("GIT_DIR", join(caller, ".git"));
+      vi.stubEnv("GIT_INDEX_FILE", join(caller, ".git", "index"));
+      dir = taggedRepo(["v1.2.3"]);
+      expect(engineTagState(dir, "v1.2.3")).toBe("present");
+      expect(engineTagState(caller, "v1.2.3")).toBe("absent");
+    } finally {
+      vi.unstubAllEnvs();
+      if (dir) rmSync(dir, { recursive: true, force: true });
+      rmSync(caller, { recursive: true, force: true });
     }
   });
 });
