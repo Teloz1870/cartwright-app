@@ -1,5 +1,12 @@
 # create-cartwright
 
+## 2.9.24
+
+### Patch Changes
+
+- 80de71f: The success banner's check for a git remote no longer lets git's own error reach your terminal: if `git remote` fails in the new project, the CLI quietly treats it as "no remote" instead of printing a `fatal:` line in the middle of the banner.
+- 7305e38: Bump default template ref to v0.70.0 (was v0.69.1).
+
 ## 2.9.23
 
 ### Patch Changes
