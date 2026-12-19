@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { DEFAULT_REF } from "./refs";
 import { MODERN_WEB_MD } from "./inject";
 import {
@@ -514,6 +514,28 @@ describe("anchor-drift gate: when it runs, fails or skips", () => {
     expect(blind.action).toBe("skip");
     expect(blind.action === "skip" && blind.message).toContain("fetch failed");
     expect(blind.action === "skip" && blind.message).toContain(ENGINE_DIR_ENV);
+  });
+
+  it("classifies a 404 or an empty body as an answer, and a thrown fetch or a 5xx as unreachable", async () => {
+    const answer = (status: number, body = "x") => async () => new Response(body, { status });
+    const cases: Array<[string, () => Promise<Response>, FetchFailure["kind"] | null]> = [
+      ["404", answer(404), "answered"],
+      ["200 empty body", answer(200, "  \n"), "answered"],
+      ["503", answer(503), "unreachable"],
+      ["thrown", async () => Promise.reject(new TypeError("fetch failed")), "unreachable"],
+      ["200 with a body", answer(200, "export const brand = {};"), null],
+    ];
+    const kept = files.get("brand.config.ts");
+    try {
+      for (const [label, impl, kind] of cases) {
+        vi.stubGlobal("fetch", vi.fn(impl));
+        expect((await fetchNeeded("brand.config.ts"))?.kind ?? null, label).toBe(kind);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      if (kept === undefined) files.delete("brand.config.ts");
+      else files.set("brand.config.ts", kept);
+    }
   });
 
   it("reads the tag from a local engine checkout without the network", () => {
