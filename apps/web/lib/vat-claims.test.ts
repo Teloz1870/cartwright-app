@@ -46,13 +46,14 @@ function surfaces(): string[] {
 
 /**
  * Any spelling: "Stripe Tax", "VAT/Stripe Tax", "stripeTax", "stripe_tax",
- * "Stripe-Tax", "Stripe's tax" (also escaped, as an HTML entity or as the
- * `\u2019` source escape this site writes in TS strings), "**Stripe** Tax",
+ * "Stripe-Tax", "Stripe's tax" (also with \u2019, escaped, as an
+ * HTML entity \u2014 &apos; &rsquo; &#39; &#x27; &#8217; \u2014 or as the `\u2019`/`'`
+ * source escape this site writes in TS strings), "**Stripe** Tax", "`Stripe` Tax",
  * "Stripe{' '}Tax", "Stripe&nbsp;Tax" (or `\u00a0`), the two words split over
  * a line break, Stripe's `automatic_tax` and a stripe.com/tax link.
  */
 const MENTION =
-  /stripe(?:(?:\\?['’]|\\u(?:2019|0027)|&apos;|&#0?39;|&rsquo;)s)?(?:[\s_*`~-]|&nbsp;|\\u00a0|\{\s*['"`](?:\s|\\u00a0)*['"`]\s*\})*tax|automatic[\s_-]*tax|stripe\.com\/[\w/-]*tax/gi;
+  /stripe(?:(?:\\?['’]|\\u(?:2019|0027)|&apos;|&#(?:0?39|8217|x0*27|x2019);|&rsquo;)s)?(?:[\s_*`~-]|&nbsp;|\\u00a0|\{\s*['"`](?:\s|\\u00a0)*['"`]\s*\})*tax|automatic[\s_-]*tax|stripe\.com\/[\w/-]*tax/gi;
 /**
  * What a clause must say for a mention to be honest while the flag is unwired.
  * Not "reserved for": "Stripe Tax is reserved for Plus" is a promise.
@@ -133,7 +134,16 @@ describe('Stripe Tax claims stay honest', () => {
       'VAT via Stripe\n  Tax, EU OSS',
       "VAT via Stripe\\'s tax engine",
       'VAT via Stripe&apos;s Tax engine',
+      'VAT via Stripe’s tax engine',
+      'VAT via Stripe&rsquo;s tax engine',
+      'VAT via Stripe&#39;s tax engine',
+      'VAT via Stripe&#039;s tax engine',
+      'VAT via Stripe&#x27;s tax engine',
+      'VAT via Stripe&#8217;s tax engine',
+      'VAT via Stripe\\u0027s tax engine',
       'VAT via **Stripe** Tax',
+      'VAT via `Stripe` Tax',
+      'VAT via ~~Stripe~~ Tax',
       "VAT via Stripe{' '}Tax",
       'VAT via Stripe&nbsp;Tax',
       'VAT via Stripe\u00a0Tax',
@@ -149,6 +159,10 @@ describe('Stripe Tax claims stay honest', () => {
     for (const line of [
       'Multi-country VAT is not in the box yet: the `stripeTax` flag exists, but turning it on changes nothing.',
       'Per-country OSS rates are not in the box yet; the `stripeTax` flag is reserved for that and does nothing today.',
+      // Each caveat phrase on its own.
+      'Stripe Tax is not in the box yet.',
+      'The `stripeTax` flag is not implemented.',
+      'The `stripeTax` flag is not wired to checkout.',
     ]) {
       expect(promises(line), line).toEqual([]);
     }
@@ -158,6 +172,12 @@ describe('Stripe Tax claims stay honest', () => {
       'Per-country OSS is not in the box yet; the `stripeTax` flag handles it.',
       'Subscriptions are not implemented: Stripe Tax handles OSS.',
       '- VAT via Stripe Tax\n- Pickup rates: not implemented',
+      // The line break alone ends a clause, in either direction.
+      '- VAT via Stripe Tax\n- Pickup rates not implemented',
+      'Pickup points are not implemented\nStripe Tax handles OSS',
+      // `!` and `?` end a clause like `.` does.
+      'Pickup points are not implemented! Stripe Tax handles EU VAT.',
+      'Are pickup points not implemented? Stripe Tax handles EU VAT.',
       // One-line arrays and JSX: the item before is not this one's caveat.
       "['Pickup points are not implemented.', 'Stripe Tax handles EU VAT.']",
       "{'Pickup points are not implemented.'} Stripe Tax handles EU VAT.",
