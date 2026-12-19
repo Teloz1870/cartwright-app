@@ -1164,7 +1164,10 @@ export function tryGitInit(targetDir: string): boolean {
  */
 export function hasGitRemote(targetDir: string): boolean {
   try {
-    const out = execSync("git remote", { cwd: targetDir, encoding: "utf8" });
+    // stderr ignored: with no stdio, execSync copies a failing git's "fatal: …"
+    // line onto the user's terminal. The answer here is a yes/no for the banner,
+    // and any failure already means "no remote", so git's message has no reader.
+    const out = execSync("git remote", { cwd: targetDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
     return out.trim().length > 0;
   } catch {
     return false;
