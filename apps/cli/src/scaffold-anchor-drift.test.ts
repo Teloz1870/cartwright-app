@@ -215,7 +215,7 @@ beforeAll(async () => {
     ref: DEFAULT_REF,
   });
   // Once, on stderr, where a green run still shows it.
-  if (verdict.action === "skip") process.stderr.write(`\n[anchor-drift] ${verdict.message}\n\n`);
+  if (verdict.action === "skip") process.stderr.write(`\n[${verdict.message}]\n\n`);
 }, NET_TIMEOUT_MS);
 
 /**
