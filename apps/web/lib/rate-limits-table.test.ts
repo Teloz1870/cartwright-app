@@ -179,7 +179,12 @@ function limitTable() {
   return { heading, start, end, header: cells(lines[start]), rows };
 }
 
-/** Lines outside the table, outside code blocks and outside the frontmatter. */
+/**
+ * Lines outside the table, outside code blocks and outside the frontmatter.
+ * "## Changed in" is prose like the rest, so the number guards scan it too: a
+ * release note that names a limit's size ("got a ceiling of 50 a minute") is a
+ * second copy of the table just the same. Only its full version tags are allowed.
+ */
 function proseLines(): string[] {
   const { start, end } = limitTable();
   const out: string[] = [];
@@ -199,6 +204,132 @@ function proseLines(): string[] {
   });
   return out;
 }
+
+const n = String.raw`(?:\d+|one|two|three|four|five|six|ten|twenty|thirty|sixty)`;
+const limitPhrase = new RegExp(
+  [
+    String.raw`\b${n} in a (?:burst|row)\b`,
+    String.raw`\bthen ${n} (?:per|every|an?)\b`,
+    String.raw`\b${n} requests?\b`,
+    String.raw`\bevery ${n} (?:seconds?|minutes?|hours?)\b`,
+    String.raw`\b${n} (?:per|an|a) (?:second|minute|hour|day|UTC day|chat session)\b`,
+    String.raw`\b${n} (?:of a product|minutes per)\b`,
+    String.raw`\b\d{2,} (?:messages|orders|calls|resets|reviews)\b`,
+    String.raw`\bper ${n} (?:seconds?|minutes?|hours?)\b`,
+    String.raw`\b(?:bucket|default) of ${n}\b`,
+    // An engine literal quoted in inline code repeats the number just as well:
+    // `refillRate: 1`, `capacity: 60`, `tokenBucket(1, "1 s", …)`, `X_LIMIT = 60`.
+    String.raw`\b(?:refillRate|capacity)\s*[:=]\s*\d`,
+    String.raw`\b(?:tokenBucket|slidingWindow|fixedWindow|createRateLimiter)\(\s*\d`,
+    String.raw`\b[A-Z_]*LIMIT[A-Z_]*\s*=\s*\d`,
+  ].join('|'),
+  'i',
+);
+
+/**
+ * An engine version, full (`v0.70.0`) or short (`v0.70`, `v1`). Not the product
+ * v0 ("Generations with v0", also when a full stop or a file extension follows it:
+ * "with v0.", `v0.ts`) and not a path segment (`/api/v1/tools`, `lib/v0/`). A `v0`
+ * counts as a version only when a digit, or a dot and a digit, follows it.
+ */
+const VERSION = String.raw`(?<![\w/])v(?!0(?!\d|\.\d))\d+(?:\.\d+)*(?![\w/])`;
+const FULL_VERSION = /\bv\d+\.\d+\.\d+\b/g;
+
+const NOT_LIMITS = [
+  'Next.js 16',
+  '429',
+  'the next 30 seconds',
+  'VERCEL=1',
+  '`true` or `1`',
+  '`true` (or `1`)',
+  'set to "true" or "1"',
+];
+
+/**
+ * A number in digits: any digit (or ½, ²…) that does not sit inside a word such as
+ * `IPv6`, glued to a unit or not (`10s`, `60m`, `5x`), whole or decimal (`5.0`,
+ * `0.5`, `.5`); and a short version, which a full-version strip leaves behind.
+ */
+const DIGITS = new RegExp(String.raw`(?<!\w)\p{N}|${VERSION}`, 'u');
+
+/** The lines that write a number in digits, after the numbers that are not limits are taken out. */
+function digitOffenders(prose: string[]): string[] {
+  const rest = (line: string) =>
+    NOT_LIMITS.reduce((left, allowed) => left.split(allowed).join(''), line)
+      .replace(FULL_VERSION, '')
+      .replace(/^\s*\d+\.\s/, '');
+  return prose.filter((line) => DIGITS.test(rest(line)));
+}
+
+// Spelled out, a number counts when a unit follows it: "sixty seconds", "three attempts".
+// "one" is left out: "one message", "one bucket" name a single thing, and "one per
+// second" is caught by the phrase list above.
+const spelled = new RegExp(
+  String.raw`\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)\s+` +
+    String.raw`(?:seconds?|minutes?|hours?|days?|requests?|attempts?|messages?|calls?|units?|sessions?|orders?|generations?|resets?|reviews?)\b`,
+  'i',
+);
+
+describe('the number guards themselves', () => {
+  it('count a number in digits however it is written', () => {
+    const limits = [
+      'limited to 10s',
+      'a 60m window',
+      'up to 5x the burst',
+      'a factor of 5.0',
+      'refills 0.5 a second',
+      'refills .5 a second',
+      'refills ½ a second',
+      'a burst of 60.',
+      'see [60 a minute](#every-limit)',
+      'the bucket holds `60`',
+      'since v0.70 the chat is limited',
+      'before v1 it was not',
+    ];
+    for (const line of limits) expect({ line, flagged: digitOffenders([line]).length }).toEqual({ line, flagged: 1 });
+  });
+
+  it('leave alone what only looks like a number', () => {
+    const fine = [
+      'Generations with v0',
+      'Generations with v0.',
+      'the builder in `v0.ts`',
+      'calls to `/api/v1/tools/<name>`',
+      '`DAILY_MESSAGE_LIMIT` in `lib/v0/client.ts`',
+      'a valid IPv4 or IPv6 address',
+      'The table describes engine v0.70.0.',
+      '1. **Create an Upstash Database**',
+      'answers `429 Too Many Requests`',
+      "proxy.ts (Next.js 16's name for middleware)",
+    ];
+    expect(digitOffenders(fine)).toEqual([]);
+  });
+
+  it('count a number spelled out past sixty', () => {
+    for (const line of ['ninety seconds', 'fifteen requests', 'seventy attempts']) {
+      expect({ line, flagged: spelled.test(line) }).toEqual({ line, flagged: true });
+    }
+  });
+
+  it('scan "Changed in" like the rest of the prose, its full version tags apart', () => {
+    const changedIn = lines.indexOf('## Changed in');
+    const notes = lines.slice(changedIn + 1).filter((line) => line.trim() !== '');
+    expect(notes.length).toBeGreaterThan(0);
+    for (const note of notes) expect(proseLines()).toContain(note);
+    expect(digitOffenders(['- **v0.70.0:** the cart line got its ceiling.'])).toEqual([]);
+    const sized = '- **v0.70.0:** the cart line got a ceiling of 50 requests.';
+    expect(digitOffenders([sized])).toEqual([sized]);
+    expect(limitPhrase.test(sized)).toBe(true);
+  });
+
+  it('find every engine version, full or short, and no product name or path', () => {
+    const all = new RegExp(VERSION, 'g');
+    expect('since v0.70, v1 and v0.70.0'.match(all)).toEqual(['v0.70', 'v1', 'v0.70.0']);
+    expect('Generations with v0 at /api/v1/tools and lib/v0/client.ts'.match(all)).toBeNull();
+    expect('Generations with v0. The `v0.ts` source, v0, and v0: too.'.match(all)).toBeNull();
+    expect('since v0.7.'.match(all)).toEqual(['v0.7']);
+  });
+});
 
 describe('the rate-limit page is one table of the engine limits', () => {
   const table = limitTable();
@@ -239,58 +370,33 @@ describe('the rate-limit page is one table of the engine limits', () => {
   });
 
   it('repeats no limit number outside the table', () => {
-    const n = String.raw`(?:\d+|one|two|three|four|five|six|ten|twenty|thirty|sixty)`;
-    const limitPhrase = new RegExp(
-      [
-        String.raw`\b${n} in a (?:burst|row)\b`,
-        String.raw`\bthen ${n} (?:per|every|an?)\b`,
-        String.raw`\b${n} requests?\b`,
-        String.raw`\bevery ${n} (?:seconds?|minutes?|hours?)\b`,
-        String.raw`\b${n} (?:per|an|a) (?:second|minute|hour|day|UTC day|chat session)\b`,
-        String.raw`\b${n} (?:of a product|minutes per)\b`,
-        String.raw`\b\d{2,} (?:messages|orders|calls|resets|reviews)\b`,
-        String.raw`\bper ${n} (?:seconds?|minutes?|hours?)\b`,
-        String.raw`\b(?:bucket|default) of ${n}\b`,
-        // An engine literal quoted in inline code repeats the number just as well:
-        // `refillRate: 1`, `capacity: 60`, `tokenBucket(1, "1 s", …)`, `X_LIMIT = 60`.
-        String.raw`\b(?:refillRate|capacity)\s*[:=]\s*\d`,
-        String.raw`\b(?:tokenBucket|slidingWindow|fixedWindow|createRateLimiter)\(\s*\d`,
-        String.raw`\b[A-Z_]*LIMIT[A-Z_]*\s*=\s*\d`,
-      ].join('|'),
-      'i',
-    );
     const offenders = proseLines().filter((line) => limitPhrase.test(line));
     expect(offenders).toEqual([]);
   });
 
   it('writes no number in digits outside the table, apart from a short list that are not limits', () => {
     // Phrase lists miss phrasings ("a burst of 60", "120 attempts", `q=60`), so
-    // any number in digits is refused here. Versions (dated by the test below) and
-    // the numbers of an ordered list are not counted.
-    const notLimits = [
-      'Next.js 16',
-      '429',
-      'the next 30 seconds',
-      'VERCEL=1',
-      '`true` or `1`',
-      '`true` (or `1`)',
-      'set to "true" or "1"',
-    ];
-    const offenders = proseLines()
-      .map((line) => notLimits.reduce((rest, allowed) => rest.split(allowed).join(''), line))
-      .map((line) => line.replace(/\bv\d+\.\d+\.\d+\b/g, '').replace(/^\s*\d+\.\s/, ''))
-      // A number ends a sentence as often as not: "a burst of 60." counts too.
-      .filter((line) => /(?<!\w|\w\.)\d+(?!\w|\.\w)/.test(line));
-    expect(offenders).toEqual([]);
-    // Spelled out, a number counts when a unit follows it: "sixty seconds", "three attempts".
-    // "one" is left out: "one message", "one bucket" name a single thing, and "one per
-    // second" is caught by the phrase list above.
-    const spelled = new RegExp(
-      String.raw`\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|hundred|thousand)\s+` +
-        String.raw`(?:seconds?|minutes?|hours?|days?|requests?|attempts?|messages?|calls?|units?|sessions?|orders?|generations?|resets?|reviews?)\b`,
-      'i',
-    );
+    // any number in digits is refused here. Full versions (dated by the test below)
+    // and the numbers of an ordered list are not counted.
+    expect(digitOffenders(proseLines())).toEqual([]);
     expect(proseLines().filter((line) => spelled.test(line))).toEqual([]);
+  });
+
+  it('says the voice overlay ends a voice session at its minutes, and the server does not', () => {
+    // Engine v0.70.0 (2b6501dc): the browser's countdown closes the session at zero
+    // (components/voice/VoiceShopOverlay.tsx:132-139). The server puts the minutes only
+    // in the token's newSessionExpireTime (app/api/live/token/route.ts:127-130), and
+    // app/api/live/session-end/route.ts:51 adds the minutes the browser reports to the
+    // daily count afterwards. No engine route closes a running session.
+    const sees = lines.indexOf('### What a client sees over a limit');
+    const next = lines.findIndex((line, i) => i > sees && line.startsWith('## '));
+    const bullets = lines
+      .slice(sees, next)
+      .filter((line) => line.startsWith("- **The voice shop's minutes per session:**"));
+    expect(bullets).toHaveLength(1);
+    expect(bullets[0]).toMatch(/\bthe voice overlay ends the session\b/);
+    expect(bullets[0]).toMatch(/\bthe server does not cut a session\b/);
+    expect(bullets[0]).not.toMatch(/\bserver (?:ends|cuts|closes|stops|terminates)\b/);
   });
 
   it('does not promise self-hosted shops the limits without the proxy-trust variable', () => {
@@ -305,7 +411,7 @@ describe('the rate-limit page is one table of the engine limits', () => {
     const changedIn = lines.indexOf('## Changed in');
     expect(changedIn).toBeGreaterThan(table.end);
     const before = lines.slice(0, changedIn).join('\n');
-    expect(before.match(/\bv\d+\.\d+\.\d+\b/g)).toEqual(['v0.70.0']);
+    expect(before.match(new RegExp(VERSION, 'g'))).toEqual(['v0.70.0']);
     expect(page).not.toMatch(/release after/i);
   });
 });
