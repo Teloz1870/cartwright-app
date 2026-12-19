@@ -620,6 +620,38 @@ describe("patchFooterGithubUrlGate", () => {
     expect(warnings[0]).toContain("anchor not found");
   });
 
+  // The native-gate check needs BOTH halves. These two cases hold the ungated
+  // v0.36.0 block and only ONE half each, so a check that drops either regex
+  // skips the block and leaves a dead "GitHub Profile" link in the scaffold.
+  it("still gates the old block when a {githubHref && (…)} gate exists but githubHref is not footerGithubHref(brand.footer.githubUrl)", () => {
+    // A fork that gates some other GitHub link on a variable of the same name,
+    // while the profile block is still the ungated v0.36.0 markup.
+    const otherGate = [
+      `  const githubHref = "https://github.com/acme/storefront";`,
+      `            {githubHref && (`,
+      `              <a href={githubHref}>Source</a>`,
+      `            )}`,
+      FOOTER_GITHUB_FRAGMENT,
+      ``,
+    ].join("\n");
+    const { src, warnings } = patchFooterGithubUrlGate(otherGate);
+    expect(warnings).toEqual([]);
+    expect(src).not.toBe(otherGate);
+    expect(src).toMatch(/\{brand\.footer\.githubUrl && \(\s*\n\s*<p>[\s\S]*GitHub Profile[\s\S]*<\/p>\s*\n\s*\)\}/);
+  });
+
+  it("still gates the old block when githubHref is computed by footerGithubHref but nothing gates on it", () => {
+    const halfMigrated = [
+      `  const githubHref = footerGithubHref(brand.footer.githubUrl);`,
+      FOOTER_GITHUB_FRAGMENT,
+      ``,
+    ].join("\n");
+    const { src, warnings } = patchFooterGithubUrlGate(halfMigrated);
+    expect(warnings).toEqual([]);
+    expect(src).not.toBe(halfMigrated);
+    expect(src).toMatch(/\{brand\.footer\.githubUrl && \(\s*\n\s*<p>[\s\S]*GitHub Profile[\s\S]*<\/p>\s*\n\s*\)\}/);
+  });
+
   it("warns + skips on pre-v0.36.0 templates (hardcoded href, no config anchor)", () => {
     const legacy = `<p>\n  <a href="https://github.com/Teloz1870">GitHub</a>\n</p>\n`;
     const { src, warnings } = patchFooterGithubUrlGate(legacy);
