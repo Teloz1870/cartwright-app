@@ -7,7 +7,7 @@ import {
   DEV_URL_FILE,
   SITE_PROFILE_CALLOUT,
 } from "./next-steps";
-import { LIGHT_EXCLUDED_PATHS } from "./profile-light";
+import { LIGHT_EXCLUDED_PATHS, LIGHT_KEPT_DESIGNS, LIGHT_PRUNED_DESIGNS } from "./profile-light";
 import {
   SITE_PRUNED_SCRIPTS_FALLBACK,
   SITE_PRUNED_ZONES,
@@ -68,6 +68,8 @@ const NEEDED = [
   "AGENTS.md",
   ".claude/CLAUDE.md",
   "scaffold/manifest.json",
+  // Registers every design pack; light's kept + pruned lists must name each one.
+  "designs/index.ts",
 ] as const;
 
 type NeededFile = (typeof NEEDED)[number];
@@ -119,6 +121,11 @@ function templateFile(ctx: { skip: () => void }, path: NeededFile): string {
   const src = files.get(path);
   if (!src) throw new Error(`missing fetched file ${path}`);
   return src;
+}
+
+/** The packs designs/index.ts registers: each is `import { xDesign } from "./<slug>";`. */
+function registeredDesignPacks(indexSrc: string): string[] {
+  return [...indexSrc.matchAll(/^import\s*\{\s*\w+Design\s*\}\s*from\s*"\.\/([a-z0-9-]+)";/gm)].map((m) => m[1]);
 }
 
 /** Fails with the patcher's own warnings attached, so drift reads as drift. */
@@ -342,6 +349,18 @@ describe(`scaffold anchors vs the real template @ ${DEFAULT_REF}`, () => {
       (p) => ".claude/CLAUDE.md" === p || ".claude/CLAUDE.md".startsWith(`${p}/`),
     );
     expect(removesRules, "--profile site deletes .claude/CLAUDE.md").toEqual([]);
+  });
+
+  it("names every design pack the template registers in light's kept or pruned list", (ctx) => {
+    // A pack in neither list ships in light unnamed — crema, ember and
+    // agentic-showcase did (LIGHT-UNLISTED-PACKS). A bump that brings a new
+    // pack goes red here until the owner puts it on one of the two lists.
+    const named = new Set([...LIGHT_KEPT_DESIGNS, ...LIGHT_PRUNED_DESIGNS.map((d) => d.slug)]);
+    const packs = registeredDesignPacks(templateFile(ctx, "designs/index.ts"));
+    expect(packs.length, "designs/index.ts no longer reads as pack imports").toBeGreaterThanOrEqual(20);
+    expect(packs.filter((slug) => !named.has(slug))).toEqual([]);
+    // Not vacuous: the reader sees a pack added in the usual shape.
+    expect(registeredDesignPacks(`import type { DesignPack } from "./types";\nimport { newPackDesign } from "./new-pack";\n`)).toEqual(["new-pack"]);
   });
 
   it("is not vacuous: a drifted anchor is caught, not silently tolerated", () => {

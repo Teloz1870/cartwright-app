@@ -21,6 +21,20 @@ import {
   lightProfileNote,
 } from "./profile-light.js";
 
+/**
+ * Every design pack in the engine at the template tag the CLI defaults to:
+ * `git ls-tree --name-only v0.70.0 designs/` in cartwright-private, the
+ * folders only (30). Move it, and its name, with each DEFAULT_REF bump.
+ * (`test-template/` in this repo is a v0.1.0 fixture, not the engine.)
+ */
+const ENGINE_DESIGN_PACKS_V0_70_0 = [
+  "aerospace", "agentic-showcase", "apex", "atelier", "aurora-shop", "aurora-site",
+  "blank", "brutalist", "corporate-baseline", "crema", "drive", "editorial-ink",
+  "ember", "engineered", "fable", "flux", "halo", "hoptify", "jungle", "meridian",
+  "nocturne", "northern-coffee", "saas-dark", "stack", "stillwater", "studio",
+  "webshop-bold", "webshop-classic", "webshop-editorial", "webshop-minimal",
+] as const;
+
 // Fixtures mirror the REAL shapes shipped in the v0.34.0 template (the shapes
 // the codemods are anchored to). If the upstream files change shape, the
 // e2e scaffold test is the net — these pin the pure transforms.
@@ -160,10 +174,16 @@ describe("light design curation invariants", () => {
     }
   });
 
-  it("kept and pruned sets are disjoint and total (27 packs at v0.36.0 — blank added)", () => {
+  it("kept and pruned are disjoint and together name every engine pack at v0.70.0", () => {
+    // A pack in neither list ships in light unnamed (crema, ember and
+    // agentic-showcase did, LIGHT-UNLISTED-PACKS). The online twin in
+    // scaffold-anchor-drift.test.ts reads the template at DEFAULT_REF; this
+    // offline copy must move with each template bump.
     const pruned = LIGHT_PRUNED_DESIGNS.map((d) => d.slug);
     for (const slug of pruned) expect(LIGHT_KEPT_DESIGNS).not.toContain(slug);
-    expect(LIGHT_KEPT_DESIGNS.length + pruned.length).toBe(27);
+    const named = [...LIGHT_KEPT_DESIGNS, ...pruned];
+    expect(new Set(named).size, "a slug is listed twice").toBe(named.length);
+    expect([...named].sort()).toEqual([...ENGINE_DESIGN_PACKS_V0_70_0].sort());
   });
 
   it("every pruned design dir is in the excluded-path list", () => {

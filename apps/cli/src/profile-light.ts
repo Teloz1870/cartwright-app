@@ -58,7 +58,8 @@ export function isProfile(value: unknown): value is Profile {
 }
 
 /**
- * The curated design set that ships in light (owner decision, engine PR #207):
+ * Every design pack light keeps: the curated set (owner decision, engine PR
+ * #207), Blank Canvas, and the packs light never pruned (listed last).
  * 8 curated packs + 2 structural keeps that pruning would break:
  *   - aurora-shop: the webshop-mode default (`inferDesignFromIndustry` returns
  *     it whenever ecommerce is enabled — light ships the full mode-gated
@@ -82,6 +83,13 @@ export const LIGHT_KEPT_DESIGNS: readonly string[] = [
   // the Blank Canvas pack (template v0.36.0+) — the build-from-scratch path;
   // not in LIGHT_PRUNED_DESIGNS so it survives either way, listed for the contract.
   "blank",
+  // Packs the engine gained after the curation that light never pruned, so
+  // every light scaffold has carried them on disk unnamed. Listed so this list
+  // and LIGHT_PRUNED_DESIGNS together name every engine pack (the test pins
+  // that). Kept, not curated: moving one to pruned is the owner's call.
+  "crema",
+  "ember",
+  "agentic-showcase",
 ];
 
 /** slug → exported DesignPack const in designs/<slug>/index.ts (template v0.34.0). */
