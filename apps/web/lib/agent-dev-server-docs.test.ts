@@ -73,8 +73,9 @@ function shellLines(mdx: string): string[] {
  * every line after the apostrophe into one string, and a bad curl below it would hide.
  *
  * Outside the set: command substitution `$(…)` (`$((…))` too) and `` `…` ``, ANSI-C `$'…'`,
- * locale `$"…"`, and every `${…}` but `${NAME}`. Their quotes do not pair the way tokenize()
- * pairs them, so it could read a separator as part of a string and let a bad call through.
+ * locale `$"…"`, every `${…}` but `${NAME}`, and arithmetic `$[…]`. Their quotes do not pair
+ * the way tokenize() pairs them, and a `#` inside them is no comment (zsh reads `$[ #X ]` as
+ * arithmetic), so it could read a separator or the rest of the line wrongly and let a bad call through.
  * A command with any of them anywhere, in a comment, in '…' or split by a `\`-newline as
  * well, is read by plainSplit() instead, never by tokenize().
  */
@@ -98,7 +99,7 @@ function commands(lines: string[]): string[] {
 }
 
 /** The shell forms tokenize() does not parse; see commands(). */
-const UNSUPPORTED = /\$\(|`|\$'|\$"|\$\{(?![A-Za-z_]\w*\})/;
+const UNSUPPORTED = /\$\(|`|\$'|\$"|\$\{(?![A-Za-z_]\w*\})|\$\[/;
 
 /** A line that ends in a `\` no other `\` escapes. `\ ` is an escaped space, so trailing spaces are kept. */
 function endsContinued(line: string): boolean {
@@ -115,23 +116,31 @@ const WORD_START_HASH = /(^|[\s;&|()<>])#/;
  *   too; only a redirection's `&` (after an unescaped `>` or `<`, or before `>`) is no cut.
  * - It cuts at every `#` where a word starts, so text after a `#` that may be a comment is
  *   still read, apart from whatever stands before it.
- * - It drops text only after a `#` that is a comment for certain: one where a word starts with
- *   no quote, backtick or `\` anywhere before it in the command, its earlier lines included.
+ * - It drops text only after a `#` that is a comment for certain (certainComment()): one where a
+ *   word starts, read with each `\`-newline dropped, with no quote, backtick or `\` anywhere
+ *   before it in the command, its earlier lines included, and no `(` or `{` left open before it.
  * - It joins a line to the next only when the line ends in an unescaped `\` (endsContinued())
- *   and has no `#` where a word starts, which could make that `\` part of a comment.
+ *   and has no `#` where a word starts, which could make that `\` part of a comment. A line it
+ *   does not join is read apart; after a `#` it could not prove a comment, every later `#` of the
+ *   command is unproven too, as a quote or expansion may still be open there.
  */
 function plainSplit(lines: string[]): string[] {
   const out: string[] = [];
   let cmd = '';
+  let unproven = false;
   for (const line of lines) {
-    const hash = WORD_START_HASH.exec(line);
+    // cmd holds no `#` where a word starts, so the first one in the joined text is on this line.
+    const text = cmd + line;
+    const hash = WORD_START_HASH.exec(text);
     if (!hash && endsContinued(line)) {
-      cmd += line.slice(0, -1);
+      cmd = text.slice(0, -1);
       continue;
     }
     const at = hash ? hash.index + hash[1].length : -1;
-    const comment = hash !== null && !/['"`\\]/.test(cmd + line.slice(0, at));
-    out.push(cmd + (comment ? line.slice(0, at) : line));
+    const comment = hash !== null && !unproven && certainComment(text.slice(0, at));
+    out.push(comment ? text.slice(0, at) : text);
+    // After a comment the line's `\` continues nothing, so the next line starts a command afresh.
+    if (hash !== null && !comment) unproven = true;
     cmd = '';
   }
   if (cmd) out.push(cmd);
@@ -139,6 +148,23 @@ function plainSplit(lines: string[]): string[] {
     .flatMap((c) => c.split(/&&|\|\||\|&|;|\||(?<!(?:^|[^\\])[<>])&(?!>)|(?<=^|[\s;&|()<>])#/))
     .map((c) => c.trim())
     .filter(Boolean);
+}
+
+/**
+ * Whether a `#` after `before` (the command up to it, `\`-newlines dropped) is a comment for certain.
+ * No quote, backtick or `\` may stand before it, and no `(`, `{` or `[` may be open (or closed
+ * more often than opened): a `#` where a word starts inside `${X:- #}` is part of the expansion
+ * in bash, and inside `$(( #X ))` or `$[ #X ]` part of the arithmetic in zsh.
+ */
+function certainComment(before: string): boolean {
+  if (/['"`\\]/.test(before)) return false;
+  const depth: Record<string, number> = { '(': 0, '{': 0, '[': 0 };
+  const opener: Record<string, string> = { ')': '(', '}': '{', ']': '[' };
+  for (const c of before) {
+    if (c in depth) depth[c]++;
+    else if (c in opener && --depth[opener[c]] < 0) return false;
+  }
+  return Object.values(depth).every((d) => d === 0);
 }
 
 /** A command in the supported set (see commands()) as the simple commands bash runs. */
@@ -349,6 +375,18 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'fallback: a word continued across lines stays one word': fence('bash', 'cu\\\nrl -s http://localhost:3001/ -d "$(date)"'),
       'fallback: an escaped \\ at the end of a line continues nothing': fence('bash', 'echo "$BASE" "$(true)" \\\\\ncurl -s http://localhost:3001/'),
       'fallback: an escaped > before & still cuts': fence('bash', String.raw`curl -s "$BASE/en" -d "$(true)" \>& curl -s http://localhost:3001/`),
+      // A `#` is a comment for certain only outside every `${…}`, `$((…))` and `$[…]` (certainComment()).
+      'fallback: a # inside ${…} hides nothing': fence('bash', 'echo ${X:- #}; curl -s http://localhost:3001/'),
+      'fallback: a ;# inside ${…} hides nothing': fence('bash', 'echo ${X:-;#}; curl -s http://localhost:3001/'),
+      'fallback: a # inside a ${…} after a stray } hides nothing': fence('bash', 'echo ${X:-}} ${Y:- #}; curl -s http://localhost:3001/'),
+      'fallback: a # inside $((…)) hides nothing': fence('zsh', 'X=a; echo $(( #X )); curl -s http://localhost:3001/'),
+      'fallback: a # inside $[…] hides nothing': fence('zsh', 'X=a; echo $[ #X ]; curl -s http://localhost:3001/'),
+      // Word starts are read with each `\`-newline dropped, and a `#` left unproven leaves every later one unproven.
+      'fallback: a # mid-word on a continued line starts no comment': fence('bash', 'echo $(date)x\\\n#; curl -s http://localhost:3001/'),
+      'fallback: a quote open across a line with a # hides nothing': fence(
+        'bash',
+        'echo "$(date)" " #1 \\\n #2"; curl -s http://localhost:3001/',
+      ),
     };
     for (const [name, mdx] of Object.entries(BAD)) expect(violations(mdx), name).not.toEqual([]);
     const GOOD: Record<string, string> = {
@@ -390,6 +428,7 @@ describe('agent runbooks start the dev server like the rules files', () => {
     ['`…`', '`date`'],
     ["$'…'", "$'x'"],
     ['$"…"', '$"x"'],
+    ['$[…]', '$[1 + 1]'],
     ['a ${…} with a quote inside', '${X:-"y"}'],
     ['a ${…} other than ${NAME}', '${X:-y}'],
   ])('a command with %s is read by the quote-blind fallback, not the tokenizer', (_form, word) => {
