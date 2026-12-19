@@ -334,6 +334,20 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'a # inside a subscript': fence('bash', 'declare -A a; a[ # ]=1; curl -s http://localhost:3001/'),
       'an NBSP before #': fence('bash', 'echo "$BASE" #; curl -s http://localhost:3001/'),
       'a VT before #': fence('bash', 'echo "$BASE"\v#; curl -s http://localhost:3001/'),
+      // The old fallback's triggers, each beside a $(…) or ${…} (the forms that used to send a command there).
+      'a quoted # beside a $(…)': fence('bash', 'X=$(date) && echo " #"; curl -s http://localhost:3001/'),
+      'an escaped space before # beside a $(…)': fence('bash', 'X=$(date) \\ #; curl -s http://localhost:3001/'),
+      'a "$BASE" after a # beside a $(…)': fence('bash', 'curl -H "Accept: application/json" http://localhost:3001/ # use "$BASE" ($(date))'),
+      'a \\ that ends a comment beside a $(…)': fence('bash', 'echo "$BASE" # note \\\ncurl -s http://localhost:3001/ -d "$(date)"'),
+      'a \\ that ends a comment with "$BASE" beside a $(…)': fence('bash', 'echo "x" # see "$BASE" \\\ncurl -s http://localhost:3001/ -d "$(date)"'),
+      'a \\ then a space at the end of a line beside a $(…)': fence('bash', 'echo "$BASE" "$(true)" \\ \ncurl -s http://localhost:3001/'),
+      'a word continued across lines beside a $(…)': fence('bash', 'cu\\\nrl -s http://localhost:3001/ -d "$(date)"'),
+      'an escaped \\ at the end of a line beside a $(…)': fence('bash', 'echo "$BASE" "$(true)" \\\\\ncurl -s http://localhost:3001/'),
+      'an escaped > before & beside a $(…)': fence('bash', String.raw`curl -s "$BASE/en" -d "$(true)" \>& curl -s http://localhost:3001/`),
+      'a ;# inside ${…}': fence('bash', 'echo ${X:-;#}; curl -s http://localhost:3001/'),
+      'a # inside a ${…} after a stray }': fence('bash', 'echo ${X:-}} ${Y:- #}; curl -s http://localhost:3001/'),
+      'a # mid-word on a continued line after a $(…)': fence('bash', 'echo $(date)x\\\n#; curl -s http://localhost:3001/'),
+      'a quote open across a line with a # beside a $(…)': fence('bash', 'echo "$(date)" " #1 \\\n #2"; curl -s http://localhost:3001/'),
       'a # in a "…" opened on the line before': fence('bash', 'X=$(date) && echo "hello \\\n #1"; curl -s http://localhost:3001/'),
     };
     for (const [name, mdx] of Object.entries(BAD)) expect(violations(mdx), name).not.toEqual([]);
