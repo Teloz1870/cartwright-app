@@ -61,19 +61,20 @@ function shellLines(mdx: string): string[] {
  * - plain words, `$NAME` and `${NAME}`. Only a space or a tab breaks a word;
  * - '…' closed on its own line, inside which a `\` is literal;
  * - "…" closed on its own line, inside which a `\` escapes the next character;
- * - `$(…)` closed on its own line, outside quotes or inside "…", with no unquoted `(`, no `case`
- *   and no word-start `#` inside it. Each simple command inside it is read as a command of its own;
+ * - `$(…)` closed on its own line, outside quotes or inside "…", with no `case` and no word-start
+ *   `#` inside it. Each simple command inside it is read as a command of its own;
  * - outside quotes, `\` escapes the next character, which then starts no comment and no
  *   redirection. A `\` that ends a line right after an unescaped space or tab continues it;
  * - the separators `;`, `&&`, `||`, `|`, `|&` and a lone `&`, outside quotes. The `&` of a
  *   redirection (`2>&1`, `&>`, `<&`) and the `|` of `>|` are none;
  * - a `#` where a word starts (at the command's start, or after an unescaped space, tab, `;`,
- *   `&`, `|`, `(`, `)`, `<` or `>`), outside quotes and outside `$(…)`: a comment to the end of
- *   the line, whose `\` continues nothing.
- * Unsupported: UNQUOTED (QUOTED inside "…"), any whitespace but a space or a tab anywhere on a
- * line (NBSP, VT, FF, CR: bash reads them as word characters), a quote or `$(…)` still open at
- * the end of a line, a `\` that continues a line in a word, and an unquoted `(`, a `case` or a
- * word-start `#` inside `$(…)`.
+ *   `&`, `|`, `<` or `>`), outside quotes and outside `$(…)`: a comment to the end of the line,
+ *   whose `\` continues nothing.
+ * Unsupported: UNQUOTED (QUOTED inside "…"); any unquoted `(` or `)` that is not one end of a
+ * `$(`…`)` pair, anywhere (a subshell, `f()`, `case`, `[[ =~ ( ]]`, extglob `@(…)`, a zsh glob
+ * qualifier `*(…)`); any whitespace but a space or a tab anywhere on a line (NBSP, VT, FF, CR:
+ * bash reads them as word characters); a quote or `$(…)` still open at the end of a line; a `\`
+ * that continues a line in a word; and a `case` or a word-start `#` inside `$(…)`.
  */
 function commands(lines: string[]): { cmds: string[]; unsupported: string[] } {
   const cmds: string[] = [];
@@ -95,11 +96,11 @@ function commands(lines: string[]): { cmds: string[]; unsupported: string[] } {
 }
 
 /**
- * The forms the reader does not model, where they start: `((` (arithmetic), `$[`, every `${…}`
- * but `${NAME}`, `` ` ``, `$'…'`, `$"…"`, here-docs `<<`, `<(`, `>(` and `=(`, and a subscript
- * `name[`. Inside most of them a word-start `#` is no comment, or quotes pair otherwise.
+ * The forms the reader does not model, where they start (an unquoted `(` is refused on its own,
+ * see tokenize()): `$[`, every `${…}` but `${NAME}`, `` ` ``, `$'…'`, `$"…"`, here-docs `<<`, `[[`
+ * and a subscript `name[`. Inside most of them a word-start `#` is no comment, or quotes pair otherwise.
  */
-const UNQUOTED = /\(\(|\$\[|\$\{(?![A-Za-z_]\w*\})|`|\$['"]|<<|[<>=]\(|\w\[/y;
+const UNQUOTED = /\$\[|\$\{(?![A-Za-z_]\w*\})|`|\$['"]|<<|\[\[|\w\[/y;
 /** The ones that stay live inside "…" (`$((` is a `$(` whose first character is an unquoted `(`). */
 const QUOTED = /\$\[|\$\{(?![A-Za-z_]\w*\})|`/y;
 /** Sticky: whether `re` matches at `at` in `line`. */
@@ -114,7 +115,7 @@ function endsContinued(line: string): boolean {
 function tokenize(lines: string[]): string[] | null {
   if (lines.some((l) => /[^\S \t]/.test(l))) return null;
   /** The characters after which a word starts (and so a `#` starts a comment). */
-  const WORD_START = /[ \t;&|()<>]/;
+  const WORD_START = /[ \t;&|<>]/;
   type Frame = { cur: string; prev: string | null; wordStart: boolean };
   const frame = (): Frame => ({ cur: '', prev: null, wordStart: true });
   // The command, then one Frame per open `$(…)` and one '"' per open "…", innermost last.
@@ -177,9 +178,11 @@ function tokenize(lines: string[]): string[] | null {
       }
       // Inside `$(…)` the comment hides its `)`, which the end of the line refuses.
       if (c === '#' && f.wordStart) break;
-      // Inside `$(…)` a case pattern's `)` would close it early, so `case` is refused there.
-      if (inner && (c === '(' || (f.wordStart && at(/case(?![\w-])/y, line, i)))) return null;
-      if (c === ')' && inner) {
+      // Only `$(` opens a `(`. Inside `$(…)` a case pattern's `)` would close it early (and, in
+      // "$(…)", leave the rest quoted), so `case` is refused there; at top level its `)` is.
+      if (c === '(' || (inner && f.wordStart && at(/case(?![\w-])/y, line, i))) return null;
+      if (c === ')') {
+        if (!inner) return null;
         cut(f);
         stack.pop();
         const outer = cmd();
@@ -247,7 +250,7 @@ function violations(mdx: string): string[] {
     const { cmds, unsupported } = commands(lines);
     // A shell fence refuses what the reader does not model; any other fence only where a call is at stake.
     for (const text of unsupported) {
-      if (shell || /\b(?:curl|wget)\b/.test(text)) found.push(`unsupported shell form in a runbook fence: ${text}`);
+      if (shell || /\b(?:curl|wget)\b/.test(text.replace(/\\\n/g, ''))) found.push(`unsupported shell form in a runbook fence: ${text}`);
     }
     for (const cmd of cmds) {
       if (shell && STARTS_PLAIN_DEV.test(cmd)) found.push(`starts a dev server without dev:agent: ${cmd}`);
@@ -345,6 +348,13 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'an escaped \\ at the end of a line beside a $(…)': fence('bash', 'echo "$BASE" "$(true)" \\\\\ncurl -s http://localhost:3001/'),
       'an escaped > before & beside a $(…)': fence('bash', String.raw`curl -s "$BASE/en" -d "$(true)" \>& curl -s http://localhost:3001/`),
       'a ;# inside ${…}': fence('bash', 'echo ${X:-;#}; curl -s http://localhost:3001/'),
+      // Any unquoted ( or ) but the ends of a $(…) (APP-DOCS-TEST-SHELL-QUOTING R5).
+      'a top-level case with a "$BASE" pattern': fence('bash', 'case "$BASE" in "$BASE") curl -s http://localhost:3001/;; esac'),
+      'a # inside [[ =~ (…) ]]': fence('bash', '[[ x =~ (#) ]] && curl -s http://localhost:3001/'),
+      'a # inside an extglob @(…)': fence('bash', 'ls @(a|#); curl -s http://localhost:3001/'),
+      'a # inside a zsh glob qualifier': fence('zsh', 'ls *(#q.); curl -s http://localhost:3001/'),
+      'a # straight after a subshell )': fence('bash', '(curl -s "$BASE/en")# then pnpm dev'),
+      'a curl split mid-word in a text fence': fence('text', 'cu\\\nrl -s http://localhost:3001/'),
       'a # inside a ${…} after a stray }': fence('bash', 'echo ${X:-}} ${Y:- #}; curl -s http://localhost:3001/'),
       'a # mid-word on a continued line after a $(…)': fence('bash', 'echo $(date)x\\\n#; curl -s http://localhost:3001/'),
       'a quote open across a line with a # beside a $(…)': fence('bash', 'echo "$(date)" " #1 \\\n #2"; curl -s http://localhost:3001/'),
@@ -365,12 +375,11 @@ describe('agent runbooks start the dev server like the rules files', () => {
       '&> before the URL': fence('bash', 'curl -s &>/dev/null "$BASE/en"'),
       '<& before the URL': fence('bash', 'curl -s 0<&- "$BASE/en"'),
       '>| before the URL': fence('bash', 'curl -s >|/dev/null "$BASE/en"'),
-      // A word starts after ; & | ( ) < > as well as after a space, so a `#` there starts a comment.
+      // A word starts after ; & | < > as well as after a space, so a `#` there starts a comment.
       'a # straight after ; & or | is a comment': fence(
         'bash',
         'curl -s "$BASE/en";# curl -s http://localhost:3001/\ncurl -s "$BASE/en" &# curl -s http://localhost:3001/\ncurl -s "$BASE/en" |# curl -s http://localhost:3001/\ncat',
       ),
-      'a # straight after ) is a comment': fence('bash', '(curl -s "$BASE/en")# then pnpm dev'),
       'a $# is no comment': fence('bash', 'curl -s -d n=$# "$BASE/api"'),
       // `$(…)`, in quotes or not: its quotes are its own, and the outer call keeps its "$BASE".
       'a $(…) with quotes inside "…"': fence('bash', `[ "$(curl -sL -o /dev/null -w '%{http_code}' "$URL")" = 200 ] && break`),
@@ -394,6 +403,7 @@ describe('agent runbooks start the dev server like the rules files', () => {
     ['>(…)', 'tee >(cat) x', false],
     ['=(…)', 'a=(x y)', false],
     ['a subscript', 'a[1]=x', false],
+    ['[[', '[[ -n x ]]', false],
   ])('%s fails red as an unsupported shell form where bash reads it', (_form, text, liveInQuotes) => {
     const line = `curl -s "$BASE/api" ${text}`;
     expect(commands([line])).toEqual({ cmds: [], unsupported: [line] });
@@ -408,6 +418,7 @@ describe('agent runbooks start the dev server like the rules files', () => {
     ['an NBSP', ['curl -s "$BASE/api"\u00a0#x']],
     ['a VT', ['curl -s "$BASE/api"\v#x']],
     ['an FF', ['curl -s "$BASE/api"\f#x']],
+    ['a CR', ['curl -s "$BASE/api"\r#x']],
     ["a '…' open at the end of a line", ["echo 'it"]],
     ['a "…" open at the end of a line', ['echo "it']],
     ['a \\ that continues a line inside "…"', ['echo "a \\', 'b"']],
@@ -418,6 +429,8 @@ describe('agent runbooks start the dev server like the rules files', () => {
     ['an unquoted ( inside $(…)', ['X=$( (date) )']],
     ['a word-start # inside $(…)', ['X=$(date # x)']],
     ['a case inside $(…)', ['X=$(case x in x) echo y;; esac)']],
+    ['a top-level )', ['echo a)']],
+    ['a top-level (', ['f() { echo; }']],
   ])('%s fails red as an unsupported shell form', (_form, lines) => {
     // Reported from the command its first line starts.
     expect(commands(lines).unsupported[0]?.split('\n')[0]).toBe(lines[0]);
