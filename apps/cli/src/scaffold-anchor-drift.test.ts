@@ -123,9 +123,14 @@ function templateFile(ctx: { skip: () => void }, path: NeededFile): string {
   return src;
 }
 
-/** The packs designs/index.ts registers: each is `import { xDesign } from "./<slug>";`. */
+/**
+ * The packs designs/index.ts registers: every value import from a folder beside
+ * it (`import { xDesign } from "./<slug>";` today), in whatever shape it is
+ * written — wrapped over lines, aliased, single-quoted, `/index` — so a pack
+ * cannot hide from the check by its formatting. `import type` is not a pack.
+ */
 function registeredDesignPacks(indexSrc: string): string[] {
-  return [...indexSrc.matchAll(/^import\s*\{\s*\w+Design\s*\}\s*from\s*"\.\/([a-z0-9-]+)";/gm)].map((m) => m[1]);
+  return [...indexSrc.matchAll(/^import\s+(?!type\s)[^;]*?\bfrom\s*["']\.\/([a-z0-9-]+)(?:\/index)?(?:\.js)?["']/gm)].map((m) => m[1]);
 }
 
 /** Fails with the patcher's own warnings attached, so drift reads as drift. */
@@ -351,16 +356,28 @@ describe(`scaffold anchors vs the real template @ ${DEFAULT_REF}`, () => {
     expect(removesRules, "--profile site deletes .claude/CLAUDE.md").toEqual([]);
   });
 
-  it("names every design pack the template registers in light's kept or pruned list", (ctx) => {
+  it("light's kept and pruned lists name exactly the design packs the template registers", (ctx) => {
     // A pack in neither list ships in light unnamed — crema, ember and
     // agentic-showcase did (LIGHT-UNLISTED-PACKS). A bump that brings a new
-    // pack goes red here until the owner puts it on one of the two lists.
-    const named = new Set([...LIGHT_KEPT_DESIGNS, ...LIGHT_PRUNED_DESIGNS.map((d) => d.slug)]);
+    // pack goes red here until the owner puts it on one of the two lists; a
+    // bump that retires a pack goes red until it leaves them (keptDesigns
+    // would otherwise name a pack that is not on disk).
+    const named = [...LIGHT_KEPT_DESIGNS, ...LIGHT_PRUNED_DESIGNS.map((d) => d.slug)];
     const packs = registeredDesignPacks(templateFile(ctx, "designs/index.ts"));
     expect(packs.length, "designs/index.ts no longer reads as pack imports").toBeGreaterThanOrEqual(20);
-    expect(packs.filter((slug) => !named.has(slug))).toEqual([]);
-    // Not vacuous: the reader sees a pack added in the usual shape.
-    expect(registeredDesignPacks(`import type { DesignPack } from "./types";\nimport { newPackDesign } from "./new-pack";\n`)).toEqual(["new-pack"]);
+    expect([...new Set(packs)].sort()).toEqual([...new Set(named)].sort());
+  });
+
+  it("is not vacuous: the pack reader sees a pack however its import is written", () => {
+    const src = [
+      `import type { DesignPack } from "./types";`,
+      `import type {\n  DesignHomepageProps,\n} from "./types";`,
+      `import { newPackDesign } from "./new-pack";`,
+      `import {\n  wrappedLongNameDesign,\n} from "./wrapped-long-name";`,
+      `import { design as quotedDesign } from './quoted'`,
+      `import { indexedDesign } from "./indexed/index";`,
+    ].join("\n");
+    expect(registeredDesignPacks(src)).toEqual(["new-pack", "wrapped-long-name", "quoted", "indexed"]);
   });
 
   it("is not vacuous: a drifted anchor is caught, not silently tolerated", () => {
