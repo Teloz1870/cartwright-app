@@ -162,7 +162,7 @@ Response:
 }
 ```
 
-Pricing was computed server-side by `lib/pricing.ts` from the catalog price, in minor units: the subtotal, the shop's flat shipping rate (waived from its free-shipping threshold, DKK 499 by default, so 0 here) and any `discount_code`. There is no separate tax line. `product_id` is the shop's internal database id; it appears in responses only and is not an input field.
+Pricing was computed server-side from the catalog price, in minor units, by the same `priceCart` the web checkout uses (`lib/shipping/price-cart.ts`, with `lib/pricing.ts` for the subtotal and discount): the subtotal, shipping and any `discount_code`. Shipping is priced as the web checkout prices it: with `shippingZones` off, as in this example, the shop's flat rate, waived from its free-shipping threshold (DKK 499 by default, so 0 here); with it on, the cheapest rate that fits the parcel in the zone set up in `/admin/shipping` for the shop's country (an agent picks no delivery rate), or the flat rate when there is no such zone. There is no separate tax line. `product_id` is the shop's internal database id; it appears in responses only and is not an input field.
 
 ```bash
 curl -X POST https://example-shop.app/api/acp/v1/checkout_sessions/acs_9b2d4f6a8c0e4a1b9d3f5a7c9e1b3d5f/complete \

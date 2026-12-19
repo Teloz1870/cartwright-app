@@ -60,11 +60,13 @@ const FALLBACK = /flat rate/i;
 /** A sentence that gives the flat rate as what shipping IS, or what checkout charges. */
 const FLAT_CLAIM = /\b(?:is|charges|pays) (?:a |the |the shop's |the cart's )?flat(?:[- ]rate\b| shipping)/gi;
 /**
- * Flat-rate shipping listed as a capability ("VAT, flat-rate shipping, GDPR").
- * Until 2026-12-19 the comparison pages listed it that way six times, as if a
- * flat rate were all the engine could charge.
+ * Flat-rate shipping listed as a capability ("VAT, flat-rate shipping, GDPR"),
+ * or named bare ("the shop's flat shipping rate"). Until 2026-12-19 the
+ * comparison pages listed it that way six times, and the AI-sale walkthrough
+ * priced its ACP session with "the shop's flat shipping rate", as if a flat
+ * rate were all the engine could charge.
  */
-const FLAT_LISTED = /flat[- ]rate shipping/i;
+const FLAT_LISTED = /flat[- ](?:rate[- ])?shipping/i;
 /** A paragraph about shipping at all: no such paragraph may describe pickup rates. */
 const SHIPPING_TOPIC = new RegExp(`${MENTION.source}|shipping|delivery|flat rate`, 'i');
 
@@ -111,6 +113,7 @@ describe('shipping-zone claims stay honest', () => {
       'content/docs/why-cartwright.mdx',
       'content/docs/features/customer-storefront.mdx',
       'content/docs/features/agentic-commerce-protocol.mdx',
+      'content/docs/guides/ai-sale-walkthrough.mdx',
       'lib/comparisons.ts',
       'app/(home)/compare/lovable/page.tsx',
     ]) {
@@ -166,6 +169,17 @@ describe('shipping-zone claims stay honest', () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it('catches flat shipping named bare as well as listed as a capability', () => {
+    for (const line of [
+      'VAT, flat-rate shipping, GDPR',
+      'VAT, flat rate shipping, GDPR',
+      "the subtotal, the shop's flat shipping rate and any discount",
+    ]) {
+      expect(FLAT_LISTED.test(line), line).toBe(true);
+    }
+    expect(FLAT_LISTED.test("with it off, the shop's flat rate, waived from its threshold")).toBe(false);
   });
 
   it('never lists flat-rate shipping as a capability without `shippingZones` on the same line', () => {
