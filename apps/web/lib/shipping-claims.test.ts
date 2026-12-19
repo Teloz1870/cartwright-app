@@ -59,6 +59,12 @@ const RETIRED_LIMIT = /not charged|(?:does not|doesn't|do not|don't) (?:use|char
 const FALLBACK = /flat rate/i;
 /** A sentence that gives the flat rate as what shipping IS, or what checkout charges. */
 const FLAT_CLAIM = /\b(?:is|charges|pays) (?:a |the |the shop's |the cart's )?flat(?:[- ]rate\b| shipping)/gi;
+/**
+ * Flat-rate shipping listed as a capability ("VAT, flat-rate shipping, GDPR").
+ * Until 2026-12-19 the comparison pages listed it that way six times, as if a
+ * flat rate were all the engine could charge.
+ */
+const FLAT_LISTED = /flat[- ]rate shipping/i;
 /** A paragraph about shipping at all: no such paragraph may describe pickup rates. */
 const SHIPPING_TOPIC = new RegExp(`${MENTION.source}|shipping|delivery|flat rate`, 'i');
 
@@ -105,6 +111,8 @@ describe('shipping-zone claims stay honest', () => {
       'content/docs/why-cartwright.mdx',
       'content/docs/features/customer-storefront.mdx',
       'content/docs/features/agentic-commerce-protocol.mdx',
+      'lib/comparisons.ts',
+      'app/(home)/compare/lovable/page.tsx',
     ]) {
       expect([...readFileSync(join(ROOT, rel), 'utf8').matchAll(MENTION)].length, rel).toBeGreaterThan(0);
     }
@@ -156,6 +164,20 @@ describe('shipping-zone claims stay honest', () => {
       for (const { at, scope } of scoped(rel, src, FLAT_CLAIM, 400)) {
         if (!/shippingZones/.test(scope)) offenders.push(at);
       }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('never lists flat-rate shipping as a capability without `shippingZones` on the same line', () => {
+    // The line, not the block or a window: in comparisons.ts one blank-line
+    // block is a whole comparison, so a neighbouring row could supply the flag.
+    const offenders: string[] = [];
+    for (const rel of files) {
+      readFileSync(join(ROOT, rel), 'utf8')
+        .split('\n')
+        .forEach((line, n) => {
+          if (FLAT_LISTED.test(line) && !/shippingZones/.test(line)) offenders.push(`${rel}:${n + 1}`);
+        });
     }
     expect(offenders).toEqual([]);
   });
