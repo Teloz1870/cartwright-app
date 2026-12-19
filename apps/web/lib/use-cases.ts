@@ -73,7 +73,7 @@ const multiCurrencyEu: UseCase = {
   faq: [
     { q: 'Does Cartwright actually charge in the customer’s currency?', a: 'Yes — with multi-currency enabled, the Stripe PaymentIntent is created in the customer’s presentment currency with the converted amount, and the order snapshots the currency and FX rate.' },
     { q: 'How do I add a language?', a: 'Add the locale to the `locales` array in brand.config.ts. Routing and hreflang update automatically, and the translation admin covers products, categories, pages, services, and blog posts.' },
-    { q: 'How is EU VAT handled?', a: 'At one built-in rate for the shop (policies.vatRatePct), charged at checkout and kept on each order. Per-country OSS rates are not in the box yet; the stripeTax flag is reserved for that and does nothing today.' },
+    { q: 'How is EU VAT handled?', a: 'At one built-in rate for the shop (`policies.vatRatePct`), charged at checkout and kept on each order. Per-country OSS rates are not in the box yet; the `stripeTax` flag is reserved for that and does nothing today.' },
   ],
 };
 
