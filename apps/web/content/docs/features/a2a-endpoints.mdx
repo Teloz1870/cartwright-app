@@ -114,12 +114,19 @@ On `pass`, the escrow row transitions to `released` atomically (state-machine-gu
 
 ## Discovery surface
 
-The Agent Card endpoint is the discovery point, but Cartwright also publishes:
+The Agent Card endpoint is the discovery point, but Cartwright also publishes the paths below. Each one answers only while its gate is open; with the gate closed it answers `404`, the same as a path that does not exist.
 
-- `/.well-known/mcp.json` — Model Context Protocol discovery (Cartwright v1)
+- `/.well-known/agent-card.json` — the same signed Agent Card as `GET /api/agent-card`, at the path the A2A ecosystem looks for it. Same gate: `features.a2a` on (compile-time), and `503 no_agent_card_configured` until a card is published.
+- `/.well-known/ard.json` — the shop's Agentic Resource Discovery (ARD v0.91) catalog of its agent resources. Gate: `mcpPublic` on.
+- `/.well-known/ai-catalog.json` — the same ARD catalog, byte for byte, at the ARD v0.9 address that consumers may still read. Gate: `mcpPublic` on.
+- `/.well-known/mcp.json` — the MCP server card: the `/api/mcp` endpoint, its transport and the public read-only tools. `/.well-known/mcp` and `/.well-known/mcp/server-card.json` serve the same card. Gate: `mcpPublic` on.
+- `/.well-known/api-catalog` — RFC 9727 API catalog (a linkset) pointing at `/api/v1/tools`, `/api/mcp`, the OpenAPI document and the agent skills index. Gate: `mcpPublic` on.
+- `/.well-known/agent-skills/index.json` — the agent skills index: one `SKILL.md` for researching the public site, with its sha256 digest. Gate: `mcpPublic` on.
 - `/.well-known/ucp` — Universal Commerce Protocol
-- `/llms.txt` — LLM crawler hint
-- `/api/v1/tools` — typed catalogue of every action an agent can take
+- `/llms.txt` — LLM crawler hint. No gate: it is always served.
+- `/api/v1/tools` — typed catalogue of every action an agent can take. Gate: `mcpPublic` on.
+
+`mcpPublic` is a runtime flag (`/admin/features`), so those paths open and close without a redeploy; `features.a2a` is set in `brand.config.ts` and needs one. The OAuth metadata pair, `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource`, answers only with `ucpIdentityLinking` on — see [UCP identity linking](/docs/features/ucp-identity-linking).
 
 A buyer agent has multiple ways to find your shop — `gh api`-style discovery, MCP probe, or just curl-ing well-known paths.
 
