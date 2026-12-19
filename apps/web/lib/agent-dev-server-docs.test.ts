@@ -55,82 +55,108 @@ function shellLines(mdx: string): string[] {
 /**
  * Shell lines as the simple commands bash runs (APP-DOCS-TEST-SHELL-QUOTING).
  *
- * A command is a line plus the lines its trailing `\` continues. tokenize() reads it
- * quote-aware, and only within this supported set:
+ * A command is a line plus the lines its trailing `\` continues (see endsContinued()).
+ * tokenize() reads it quote-aware, and only within this supported set:
  * - plain words, `$NAME` and `${NAME}` included;
  * - '…', inside which a `\` is literal;
  * - "…" with no command substitution inside;
- * - `\` escapes the next character; a `\` that ends a line continues it, inside "…" as well;
+ * - `\` escapes the next character, which then starts no comment and no redirection. A `\`
+ *   that ends a line (an odd run of them, trailing spaces counted) continues it, inside "…" as
+ *   well, and bash drops that `\`-newline pair outright, so a word runs on across it;
  * - the separators `;`, `&&`, `||`, `|`, `|&` and a lone `&`, outside quotes only. The `&` of
- *   a redirection (`2>&1`, `&>`, `<&`) is not one;
- * - `#` comments: a `#` outside quotes, where a word starts (line start, after whitespace,
- *   `;`, `&` or `|`), ends the line.
+ *   a redirection (`2>&1`, `&>`, `<&`, with an unescaped `>` or `<`) is not one;
+ * - `#` comments: a `#` outside quotes, where a word starts (the command's start, after
+ *   unescaped whitespace, `;`, `&`, `|`, `(`, `)`, `<` or `>`), ends the line, and a `\` in
+ *   the comment continues nothing.
  * One deliberate difference from bash: a quote still open at the end of a line that is
  * not continued closes there. A fence quoting prose ("don't …") would otherwise swallow
  * every line after the apostrophe into one string, and a bad curl below it would hide.
  *
  * Outside the set: command substitution `$(…)` (`$((…))` too) and `` `…` ``, ANSI-C `$'…'`,
- * locale `$"…"`, and a `${…}` with a quote inside. Their quotes do not pair the way
- * tokenize() pairs them, so it could read a separator as part of a string and let a bad
- * call through. A command with any of them anywhere, in a comment or in '…' as well, is
- * read by plainSplit() instead, never by tokenize().
+ * locale `$"…"`, and every `${…}` but `${NAME}`. Their quotes do not pair the way tokenize()
+ * pairs them, so it could read a separator as part of a string and let a bad call through.
+ * A command with any of them anywhere, in a comment, in '…' or split by a `\`-newline as
+ * well, is read by plainSplit() instead, never by tokenize().
  */
 function commands(lines: string[]): string[] {
   const out: string[] = [];
   let group: string[] = [];
   const flush = () => {
-    if (group.length) out.push(...(group.some((l) => UNSUPPORTED.test(l)) ? plainSplit(group) : tokenize(group)));
+    if (!group.length) return;
+    // As written, and as bash reads it with each `\`-newline dropped (`$\` + `(` is a `$(`).
+    const text = group.join('\n');
+    const unsupported = UNSUPPORTED.test(text) || UNSUPPORTED.test(text.replace(/\\\n/g, ''));
+    out.push(...(unsupported ? plainSplit(group) : tokenize(group)));
     group = [];
   };
   for (const line of lines) {
     group.push(line);
-    if (!line.trimEnd().endsWith('\\')) flush();
+    if (!endsContinued(line)) flush();
   }
   flush();
   return out;
 }
 
 /** The shell forms tokenize() does not parse; see commands(). */
-const UNSUPPORTED = /\$\(|`|\$'|\$"|\$\{[^}]*['"]/;
+const UNSUPPORTED = /\$\(|`|\$'|\$"|\$\{(?![A-Za-z_]\w*\})/;
+
+/** A line that ends in a `\` no other `\` escapes. `\ ` is an escaped space, so trailing spaces are kept. */
+function endsContinued(line: string): boolean {
+  return /(?:^|[^\\])(?:\\\\)*\\$/.test(line);
+}
+
+/** A `#` where a word starts, quote-blind: see WORD_START in tokenize(). */
+const WORD_START_HASH = /(^|[\s;&|()<>])#/;
 
 /**
- * The fallback for a command with an unsupported form: the rule as it stood before the
- * tokenizer, read quote-blind. It cuts at the same separators as tokenize() wherever they
- * stand, inside quotes too, which can only cut a call away from its "$BASE" (stricter).
- * A `#` that starts a word ends the line only when no quote, backtick or `\` stands before
- * it on that line; otherwise nothing is cut, so text after a quoted `#` is still checked.
+ * The fallback for a command with an unsupported form: read quote-blind, it may cut a command
+ * more than bash does but never less, so it can only part a call from its "$BASE" (stricter).
+ * - It cuts at the separators of tokenize() wherever they stand, inside quotes and after a `\`
+ *   too; only a redirection's `&` (after an unescaped `>` or `<`, or before `>`) is no cut.
+ * - It cuts at every `#` where a word starts, so text after a `#` that may be a comment is
+ *   still read, apart from whatever stands before it.
+ * - It drops text only after a `#` that is a comment for certain: one where a word starts with
+ *   no quote, backtick or `\` anywhere before it in the command, its earlier lines included.
+ * - It joins a line to the next only when the line ends in an unescaped `\` (endsContinued())
+ *   and has no `#` where a word starts, which could make that `\` part of a comment.
  */
 function plainSplit(lines: string[]): string[] {
   const out: string[] = [];
-  let pending = '';
+  let cmd = '';
   for (const line of lines) {
-    const hash = /(^|\s)#/.exec(line);
-    const code = (hash && !/['"`\\]/.test(line.slice(0, hash.index)) ? line.slice(0, hash.index) : line).trimEnd();
-    if (code.endsWith('\\')) {
-      pending += `${code.slice(0, -1)} `;
+    const hash = WORD_START_HASH.exec(line);
+    if (!hash && endsContinued(line)) {
+      cmd += line.slice(0, -1);
       continue;
     }
-    out.push(pending + code);
-    pending = '';
+    const at = hash ? hash.index + hash[1].length : -1;
+    const comment = hash !== null && !/['"`\\]/.test(cmd + line.slice(0, at));
+    out.push(cmd + (comment ? line.slice(0, at) : line));
+    cmd = '';
   }
-  if (pending) out.push(pending);
+  if (cmd) out.push(cmd);
   return out
-    .flatMap((cmd) => cmd.split(/&&|\|\||\|&|;|\||(?<![<>])&(?!>)/))
+    .flatMap((c) => c.split(/&&|\|\||\|&|;|\||(?<!(?:^|[^\\])[<>])&(?!>)|(?<=^|[\s;&|()<>])#/))
     .map((c) => c.trim())
     .filter(Boolean);
 }
 
 /** A command in the supported set (see commands()) as the simple commands bash runs. */
 function tokenize(lines: string[]): string[] {
+  /** The characters after which a word starts (and so a `#` starts a comment). */
+  const WORD_START = /[\s;&|()<>]/;
   const out: string[] = [];
   let cur = '';
   let quote: "'" | '"' | null = null;
+  // Read outside quotes: the last character, unescaped (null after an escape or a quote), and
+  // whether a word starts at the next one. A `\`-newline leaves both as they were.
+  let prev: string | null = null;
+  let wordStart = true;
   const cut = () => {
     if (cur.trim()) out.push(cur.trim());
     cur = '';
   };
-  for (const raw of lines) {
-    const line = raw.trimEnd();
+  for (const line of lines) {
     let continued = false;
     for (let i = 0; i < line.length; i++) {
       const c = line[i];
@@ -154,14 +180,21 @@ function tokenize(lines: string[]): string[] {
           break;
         }
         cur += c + line[++i];
+        prev = null;
+        wordStart = false;
         continue;
       }
       if (c === "'" || c === '"') {
         quote = c;
         cur += c;
+        prev = null;
+        wordStart = false;
         continue;
       }
-      if (c === '#' && (i === 0 || /[\s;&|]/.test(line[i - 1]))) break;
+      if (c === '#' && wordStart) break;
+      const before = prev;
+      prev = c;
+      wordStart = WORD_START.test(c);
       if (c === ';') {
         cut();
         continue;
@@ -177,7 +210,7 @@ function tokenize(lines: string[]): string[] {
           cut();
           continue;
         }
-        if (line[i + 1] === '>' || line[i - 1] === '>' || line[i - 1] === '<') {
+        if (line[i + 1] === '>' || before === '>' || before === '<') {
           cur += c;
           continue;
         }
@@ -186,12 +219,11 @@ function tokenize(lines: string[]): string[] {
       }
       cur += c;
     }
-    if (continued) {
-      // Inside "…" bash drops the `\`-newline pair outright; outside, a space keeps the words apart.
-      if (!quote) cur += ' ';
-      continue;
-    }
+    // Bash drops a `\`-newline pair outright, inside "…" and outside: the next line runs on.
+    if (continued) continue;
     quote = null;
+    prev = null;
+    wordStart = true;
     cut();
   }
   cut();
@@ -281,6 +313,39 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'fallback: a quoted # hides nothing': fence('bash', 'X=$(date) && echo " #"; curl -s http://localhost:3001/'),
       'fallback: an escaped space before # hides nothing': fence('bash', 'X=$(date) \\ #; curl -s http://localhost:3001/'),
       'fallback: a lone & still cuts': fence('bash', 'curl -s "$BASE/en" -d "$(true)" & curl -s http://localhost:3001/'),
+      // An escaped character is part of a word: no `#` after it starts a comment, no `&` after `\>` or `\<` is a redirection.
+      'an escaped | before # starts no comment': fence('bash', String.raw`curl -s "$BASE/en" -d a\|#b; curl -s http://localhost:3001/`),
+      'an escaped space before # starts no comment': fence('bash', String.raw`echo "$BASE" \ #; curl -s http://localhost:3001/`),
+      'an escaped > before & is no redirection': fence('bash', String.raw`echo "$BASE" \>& curl -s http://localhost:3001/`),
+      'an escaped < before & is no redirection': fence('bash', String.raw`echo "$BASE" \<& curl -s http://localhost:3001/`),
+      // So is a quoted one: a closing quote leaves the word going, and a quoted `>` is no redirection.
+      'a # straight after a closing quote starts no comment': fence('bash', 'echo "$BASE"#; curl -s http://localhost:3001/'),
+      'a quoted > before & is no redirection': fence('bash', 'echo "$BASE" ">"& curl -s http://localhost:3001/'),
+      // A line continues only on an unescaped `\` at its very end, and bash drops that `\`-newline outright.
+      'a \\ then a space at the end of a line continues nothing': fence('bash', 'echo "$BASE" \\ \ncurl -s http://localhost:3001/'),
+      'a # mid-word on a continued line starts no comment': fence('bash', 'echo "$BASE"\\\n#; curl -s http://localhost:3001/'),
+      'a word continued across lines stays one word': fence('bash', 'cu\\\nrl -s http://localhost:3001/'),
+      // An unsupported form is found when it is nested or split by a `\`-newline, too.
+      'a nested ${…} with a quote inside': fence('bash', 'curl -s "$BASE" -d "${X:-${Y}"a\'b"}"; curl -s http://localhost:3001/'),
+      'a "$(…)" split by a \\-newline': fence('bash', 'curl -s "$BASE" -d "$\\\n(printf \'"\')"; curl -s http://localhost:3001/'),
+      // The fallback only cuts: the text after a `#` it cannot prove a comment is read apart from what came before.
+      'fallback: a "$BASE" after a # lends itself to no call': fence(
+        'bash',
+        'curl -H "Accept: application/json" http://localhost:3001/ # use "$BASE" ($(date))',
+      ),
+      'fallback: a # in a quote opened on the line before hides nothing': fence(
+        'bash',
+        'X=$(date) && echo "hello \\\n #1"; curl -s http://localhost:3001/',
+      ),
+      'fallback: a \\ that ends a comment continues nothing': fence('bash', 'echo "$BASE" # note \\\ncurl -s http://localhost:3001/ -d "$(date)"'),
+      'fallback: a \\ that ends a maybe-comment joins no "$BASE" to the next line': fence(
+        'bash',
+        'echo "x" # see "$BASE" \\\ncurl -s http://localhost:3001/ -d "$(date)"',
+      ),
+      'fallback: a \\ then a space at the end of a line continues nothing': fence('bash', 'echo "$BASE" "$(true)" \\ \ncurl -s http://localhost:3001/'),
+      'fallback: a word continued across lines stays one word': fence('bash', 'cu\\\nrl -s http://localhost:3001/ -d "$(date)"'),
+      'fallback: an escaped \\ at the end of a line continues nothing': fence('bash', 'echo "$BASE" "$(true)" \\\\\ncurl -s http://localhost:3001/'),
+      'fallback: an escaped > before & still cuts': fence('bash', String.raw`curl -s "$BASE/en" -d "$(true)" \>& curl -s http://localhost:3001/`),
     };
     for (const [name, mdx] of Object.entries(BAD)) expect(violations(mdx), name).not.toEqual([]);
     const GOOD: Record<string, string> = {
@@ -303,6 +368,9 @@ describe('agent runbooks start the dev server like the rules files', () => {
       ),
       'a $# is no comment': fence('bash', 'curl -s -d n=$# "$BASE/api"'),
       'a quoted header continued onto the next line': fence('bash', 'curl -s -H "X-Note: hello \\\nworld" "$BASE/api"'),
+      // A word starts after `(`, `)`, `<` and `>` too.
+      'a # straight after ) is a comment': fence('bash', '(curl -s "$BASE/en")# curl -s http://localhost:3001/'),
+      'fallback: a # straight after ; is a comment': fence('bash', 'X=$(date);# curl -s http://localhost:3001/'),
       // The fallback: a redirection's `&` does not cut, and a command keeps its `\`-continued lines together
       // when only a later line carries the unsupported form.
       'fallback: 2>&1, &> and <& before the URL': fence('bash', 'curl -s 2>&1 &>/dev/null 0<&- -d "$(true)" "$BASE/en"'),
@@ -318,15 +386,16 @@ describe('agent runbooks start the dev server like the rules files', () => {
     ["$'…'", "$'x'"],
     ['$"…"', '$"x"'],
     ['a ${…} with a quote inside', '${X:-"y"}'],
+    ['a ${…} other than ${NAME}', '${X:-y}'],
   ])('a command with %s is read by the quote-blind fallback, not the tokenizer', (_form, word) => {
     // The `;` inside "a;b" cuts only in the fallback, so the split shows which reader ran.
     expect(commands([`curl -s "$BASE/api" -d "a;b" ${word}`])).toEqual(['curl -s "$BASE/api" -d "a', `b" ${word}`]);
-    // In a comment or inside '…' the form still sends the whole command to the fallback (which keeps a
-    // comment that has a quote before it).
-    expect(commands([`curl -d 'a;b' "$BASE/api"  # ${word}`])).toEqual([`curl -d 'a`, `b' "$BASE/api"  # ${word}`]);
+    // In a comment or inside '…' the form still sends the whole command to the fallback (which cuts at a
+    // `#` that has a quote before it, and keeps the text after it).
+    expect(commands([`curl -d 'a;b' "$BASE/api"  # ${word}`])).toEqual([`curl -d 'a`, `b' "$BASE/api"`, word]);
     expect(commands([`curl -d 'a;b ${word}' "$BASE/api"`])).toEqual([`curl -d 'a`, `b ${word}' "$BASE/api"`]);
     // On a `\`-continued line it takes the whole command with it.
-    expect(commands(['curl -d "a;b" \\', `  "$BASE/api" ${word}`])).toEqual(['curl -d "a', `b"    "$BASE/api" ${word}`]);
+    expect(commands(['curl -d "a;b" \\', `  "$BASE/api" ${word}`])).toEqual(['curl -d "a', `b"   "$BASE/api" ${word}`]);
   });
 
   it('a command in the supported set is read by the tokenizer', () => {
