@@ -7,7 +7,7 @@ Cartwright limits how fast one client can call it, in three layers: an optional 
 
 ## Setup
 
-The limits work without any setup, except the global limiter in `proxy.ts`, which runs only when Upstash is configured.
+On Vercel the limits work without any setup, except the global limiter in `proxy.ts`, which runs only when Upstash is configured. A self-hosted shop also needs `CARTWRIGHT_TRUST_PROXY_IP_HEADERS` behind a reverse proxy that overwrites `X-Forwarded-For`; without it, every limit keyed per client IP is off, shared by the whole shop or keyed on something else, as the table's last column says ([Who counts as one client](#who-counts-as-one-client)).
 
 1. **Create an Upstash Database**
    Go to [Upstash](https://console.upstash.com/) and create a free Redis database.
@@ -84,7 +84,7 @@ A call that carries an `Authorization` header does not use this bucket; it meets
 Each limit lives in the engine, in the file below; change the value there.
 
 - **The global limiter:** `GLOBAL_API_RATE_LIMIT` and `GLOBAL_API_RATE_WINDOW_SECONDS` in `proxy.ts` at the root of your Cartwright shop. For different limits per `/api` endpoint, apply rules there based on `req.nextUrl.pathname` — for the paths the proxy sees; a rule for a tool call never runs.
-- **The public agent API:** `PUBLIC_AGENT_RATE_LIMIT` in `lib/public-agent-rate-limit.ts` is the size of the bucket, in Upstash and in memory alike, and the number the `RateLimit-*` headers report. Its refill is set beside it (`Ratelimit.tokenBucket(1, "1 s", …)` and `refillRate: 1`).
+- **The public agent API:** `PUBLIC_AGENT_RATE_LIMIT` in `lib/public-agent-rate-limit.ts` is the size of the bucket, in Upstash and in memory alike, and the number the `RateLimit-*` headers report. Its refill is set beside it, in the `Ratelimit.tokenBucket(…)` call and the in-memory bucket's `refillRate`.
 - **The authentication-attempt limit:** `AUTH_ATTEMPT_RATE_LIMIT` and the `refillRate` beside it in `lib/auth-attempt-rate-limit.ts`.
 - **The storefront AI chat's daily cap:** the `CARTWRIGHT_CHAT_DAILY_LIMIT` environment variable (a positive whole number; anything else keeps the default).
 - **The voice shop's minutes:** the voice shop settings in `/admin/integrations`.

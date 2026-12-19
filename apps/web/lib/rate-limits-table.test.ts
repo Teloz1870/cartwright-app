@@ -215,11 +215,26 @@ describe('the rate-limit page is one table of the engine limits', () => {
         String.raw`\b${n} (?:per|an|a) (?:second|minute|hour|day|UTC day|chat session)\b`,
         String.raw`\b${n} (?:of a product|minutes per)\b`,
         String.raw`\b\d{2,} (?:messages|orders|calls|resets|reviews)\b`,
+        String.raw`\bper ${n} (?:seconds?|minutes?|hours?)\b`,
+        String.raw`\b(?:bucket|default) of ${n}\b`,
+        // An engine literal quoted in inline code repeats the number just as well:
+        // `refillRate: 1`, `capacity: 60`, `tokenBucket(1, "1 s", …)`, `X_LIMIT = 60`.
+        String.raw`\b(?:refillRate|capacity)\s*[:=]\s*\d`,
+        String.raw`\b(?:tokenBucket|slidingWindow|fixedWindow|createRateLimiter)\(\s*\d`,
+        String.raw`\b[A-Z_]*LIMIT[A-Z_]*\s*=\s*\d`,
       ].join('|'),
       'i',
     );
     const offenders = proseLines().filter((line) => limitPhrase.test(line));
     expect(offenders).toEqual([]);
+  });
+
+  it('does not promise self-hosted shops the limits without the proxy-trust variable', () => {
+    const setup = lines.indexOf('## Setup');
+    const next = lines.findIndex((line, i) => i > setup && line.startsWith('## '));
+    const section = lines.slice(setup, next).join('\n');
+    expect(section).toContain('On Vercel the limits work without any setup');
+    expect(section).toContain('A self-hosted shop also needs `CARTWRIGHT_TRUST_PROXY_IP_HEADERS`');
   });
 
   it('names engine versions only in "Changed in", apart from the one line dating the table', () => {
