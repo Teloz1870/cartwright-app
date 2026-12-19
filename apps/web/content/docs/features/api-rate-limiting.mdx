@@ -21,7 +21,7 @@ On Vercel the limits work without any setup, except the global limiter in `proxy
 
 ## Every limit
 
-The table describes engine v0.70.0. "Burst" is a bucket that starts full and refills at the rate after it. The last three columns say what one bucket is keyed on in each setup ([Who counts as one client](#who-counts-as-one-client)); "off" means the limit does not run there.
+The table describes engine v0.70.0. It lists every limit on how often or how much a client can use the shop; it leaves out caps on the size of a single upload or form field. "Burst" is a bucket that starts full and refills at the rate after it. The last three columns say what one bucket is keyed on in each setup ([Who counts as one client](#who-counts-as-one-client)); "off" means the limit does not run there.
 
 | Limit | Size | Counted in | On Vercel | Self-hosted with `CARTWRIGHT_TRUST_PROXY_IP_HEADERS` | Self-hosted without it |
 |---|---|---|---|---|---|
@@ -41,13 +41,18 @@ The table describes engine v0.70.0. "Burst" is a bucket that starts full and ref
 | Storefront AI chat (`/api/assistant/chat`), per client | 30 in a burst, then 1 every 4 seconds | memory | per client IP | per client IP | one bucket for the whole shop |
 | Storefront AI chat, per conversation | 10 in a burst, then 1 every 6 seconds | memory | per cart cookie | per cart cookie | per cart cookie |
 | Storefront AI chat, messages sent to the model | 1000 per UTC day by default, set with `CARTWRIGHT_CHAT_DAILY_LIMIT` | database (the AI usage record) | whole shop | whole shop | whole shop |
+| Tool calls the storefront AI chat makes for one message | 20 per message | memory | per message | per message | per message |
 | Customer lookups the storefront AI chat makes (`customer.lookup_by_email`, `customer.lookup_by_phone`) | 5 per chat session | memory | per chat session | per chat session | per chat session |
 | Voice shop session start (`/api/live/token`) | 3 in a burst, then 1 every 20 minutes | memory | per client IP | per client IP | one bucket for the whole shop |
-| Voice shop minutes | 60 minutes per UTC day by default, set in `/admin/integrations` | database | whole shop | whole shop | whole shop |
+| Voice shop minutes, per session | 5 minutes per session by default, set in `/admin/integrations` | not counted: the session's token expires | per voice session | per voice session | per voice session |
+| Voice shop minutes, per day | 60 minutes per UTC day by default, set in `/admin/integrations` | database | whole shop | whole shop | whole shop |
+| Orders and changes waiting for a confirmation click (storefront AI chat, voice shop, admin AI chat, in-place editing) | 5 open at a time, each for up to 5 minutes | memory | per cart cookie in the storefront, per admin account in the admin | per cart cookie in the storefront, per admin account in the admin | per cart cookie in the storefront, per admin account in the admin |
 | Placing an order (checkout) | 5 in a burst, then 1 every 2 minutes | memory | per client IP | per client IP | off |
 | One cart line, checked again at checkout | 999 of a product | not counted: a ceiling | per cart line | per cart line | per cart line |
 | Review submission | 5 in a burst, then 5 an hour | memory | per client IP | per client IP | per product instead, in a bucket of the same size |
 | Admin AI chat (`/api/admin/chat`, in-place editing, the Magic builder) | 30 in a burst, then 1 every 3 seconds | memory | per admin account | per admin account | per admin account |
+| Tool calls the admin AI chat makes for one message | 50 per message | memory | per message | per message | per message |
+| Generations with v0 (the Vibe sandbox, the Visual builder, the Magic builder's v0 source) | 800 per UTC day | database | whole shop | whole shop | whole shop |
 | Customer data export (`/api/account/export`) | 3 in a burst, then 1 every 10 minutes | memory | per signed-in customer | per signed-in customer | per signed-in customer |
 
 Where a limit is kept in memory, it is counted per server instance and starts over on a redeploy. Setting the Upstash variables does not change that: it turns on the global limiter and moves the public agent API's bucket to Redis; every other row stays where the table says.
@@ -58,6 +63,9 @@ Where a limit is kept in memory, it is counted per server instance and starts ov
 - **Authentication attempts:** the same, with the code `authentication_rate_limit_exceeded` and the policy `auth-attempt`. The check runs before the key is looked up.
 - **The contact form's three endpoints, review submission, the voice session start, the admin AI chat and the data export:** `429` with `Retry-After` and a JSON message. When the contact form's AI answer is refused, the form sends the message to a person without one.
 - **The storefront AI chat:** a "try again" answer in the visitor's language; no model is called.
+- **Tool calls for one message, and a confirmation over the open limit:** the tool call is refused, and the model is told why. The voice shop and in-place editing answer a confirmation over the limit with `429` and a JSON message instead.
+- **The voice shop's minutes per session:** the voice session ends.
+- **Generations with v0:** the generation is refused with a message until the next UTC day.
 - **Sign-up, password sign-in and checkout:** a message on the form. A throttled password sign-in fails like a wrong password, and a typo or a refused sign-up does not use up an attempt.
 - **Password reset, both limits, and the magic link's per-client limit:** nothing visible. The page answers as if the mail was sent, so it never reveals which addresses exist; the mail is skipped. Where the per-client limit runs, it is checked before the per-address one, so a client already over its own limit cannot use up other people's addresses. Password sign-in checks both of its limits on every attempt instead.
 - **The magic link's per-address limit:** a "too many requests" message on the sign-in form, and no link is sent.
@@ -87,7 +95,10 @@ Each limit lives in the engine, in the file below; change the value there.
 - **The public agent API:** `PUBLIC_AGENT_RATE_LIMIT` in `lib/public-agent-rate-limit.ts` is the size of the bucket, in Upstash and in memory alike, and the number the `RateLimit-*` headers report. Its refill is set beside it, in the `Ratelimit.tokenBucket(…)` call and the in-memory bucket's `refillRate`.
 - **The authentication-attempt limit:** `AUTH_ATTEMPT_RATE_LIMIT` and the `refillRate` beside it in `lib/auth-attempt-rate-limit.ts`.
 - **The storefront AI chat's daily cap:** the `CARTWRIGHT_CHAT_DAILY_LIMIT` environment variable (a positive whole number; anything else keeps the default).
-- **The voice shop's minutes:** the voice shop settings in `/admin/integrations`.
+- **The voice shop's minutes, per session and per day:** the voice shop settings in `/admin/integrations`.
+- **Tool calls for one message:** `MAX_TOOL_CALLS_PER_SESSION` (storefront) and `ADMIN_MAX_TOOL_CALLS_PER_SESSION` (admin) in `lib/ai/client.ts`.
+- **Open confirmations:** `MAX_PENDING_PER_OWNER` and `TTL_MS` in `lib/confirmation-tokens.ts`.
+- **Generations with v0:** `DAILY_MESSAGE_LIMIT` in `lib/v0/client.ts`.
 - **Review submission:** `plugins/reviews/api/submit.ts`.
 - **The cart line:** `MAX_CART_LINE_QUANTITY` in `lib/cart-limits.ts`.
 - **The chat's customer lookups:** `MAX_LOOKUPS_PER_SESSION` in `lib/tools/customer.ts`.

@@ -19,6 +19,7 @@ type Row = { size: string; vercel: string; trusted: string; untrusted: string };
 
 const IP = 'per client IP';
 const SHARED = 'one bucket for the whole shop';
+const CONFIRM_OWNER = 'per cart cookie in the storefront, per admin account in the admin';
 
 const ENGINE_V0_70_0: Record<string, Row> = {
   // proxy.ts:52-61 (slidingWindow), :78-80 (trustedClientIp), :366 + :409 (oauth / api buckets)
@@ -92,6 +93,10 @@ const ENGINE_V0_70_0: Record<string, Row> = {
     size: '1000 per UTC day by default, set with `CARTWRIGHT_CHAT_DAILY_LIMIT`',
     vercel: 'whole shop', trusted: 'whole shop', untrusted: 'whole shop',
   },
+  // lib/ai/client.ts:315; app/api/assistant/chat/route.ts:161 (one counter per request), :171-177, :351
+  'Tool calls the storefront AI chat makes for one message': {
+    size: '20 per message', vercel: 'per message', trusted: 'per message', untrusted: 'per message',
+  },
   // lib/tools/customer.ts:231-243, :495-498, :562-565
   'Customer lookups the storefront AI chat makes (`customer.lookup_by_email`, `customer.lookup_by_phone`)': {
     size: '5 per chat session',
@@ -101,10 +106,23 @@ const ENGINE_V0_70_0: Record<string, Row> = {
   'Voice shop session start (`/api/live/token`)': {
     size: '3 in a burst, then 1 every 20 minutes', vercel: IP, trusted: IP, untrusted: SHARED,
   },
+  // lib/voice/settings.ts:66, :120-121; app/api/live/token/route.ts:128-130 (the token's
+  // newSessionExpireTime); app/admin/integrations/actions.ts:1069-1085 (1 to 60)
+  'Voice shop minutes, per session': {
+    size: '5 minutes per session by default, set in `/admin/integrations`',
+    vercel: 'per voice session', trusted: 'per voice session', untrusted: 'per voice session',
+  },
   // lib/voice/settings.ts:67, :122-123, :153-161, :257-266 (UTC date)
-  'Voice shop minutes': {
+  'Voice shop minutes, per day': {
     size: '60 minutes per UTC day by default, set in `/admin/integrations`',
     vercel: 'whole shop', trusted: 'whole shop', untrusted: 'whole shop',
+  },
+  // lib/confirmation-tokens.ts:26-28, :44-48, :93-94. Owner: the cart cookie in
+  // app/api/assistant/chat/route.ts:139, :205-212 and app/api/live/tool-dispatch/route.ts:53, :142-152;
+  // the admin account in lib/ai/admin-chat-executor.ts:157-160 and app/api/admin/annotate/route.ts:157-164, :250-257
+  'Orders and changes waiting for a confirmation click (storefront AI chat, voice shop, admin AI chat, in-place editing)': {
+    size: '5 open at a time, each for up to 5 minutes',
+    vercel: CONFIRM_OWNER, trusted: CONFIRM_OWNER, untrusted: CONFIRM_OWNER,
   },
   // lib/rate-limit.ts:188-191; app/[locale]/checkout/actions.ts:88-98
   'Placing an order (checkout)': {
@@ -124,6 +142,15 @@ const ENGINE_V0_70_0: Record<string, Row> = {
   'Admin AI chat (`/api/admin/chat`, in-place editing, the Magic builder)': {
     size: '30 in a burst, then 1 every 3 seconds',
     vercel: 'per admin account', trusted: 'per admin account', untrusted: 'per admin account',
+  },
+  // lib/ai/client.ts:321; lib/ai/admin-chat-executor.ts:68, :111-117; app/api/admin/chat/route.ts:94, :148
+  'Tool calls the admin AI chat makes for one message': {
+    size: '50 per message', vercel: 'per message', trusted: 'per message', untrusted: 'per message',
+  },
+  // lib/v0/client.ts:26, :110-112 (UTC date), :120-142, :174; app/api/admin/vibe/generate/route.ts:88-89,
+  // app/admin/visual-builder/actions.ts:121, lib/magic/sources/v0.ts:32
+  "Generations with v0 (the Vibe sandbox, the Visual builder, the Magic builder's v0 source)": {
+    size: '800 per UTC day', vercel: 'whole shop', trusted: 'whole shop', untrusted: 'whole shop',
   },
   // lib/rate-limit.ts:241-244; app/api/account/export/route.ts:21
   'Customer data export (`/api/account/export`)': {
@@ -227,6 +254,34 @@ describe('the rate-limit page is one table of the engine limits', () => {
     );
     const offenders = proseLines().filter((line) => limitPhrase.test(line));
     expect(offenders).toEqual([]);
+  });
+
+  it('writes no number in digits outside the table, apart from a short list that are not limits', () => {
+    // Phrase lists miss phrasings ("a burst of 60", "120 attempts", `q=60`), so
+    // any number in digits is refused here; versions are dated by the test below.
+    const notLimits = [
+      'Next.js 16',
+      '429',
+      'the next 30 seconds',
+      'VERCEL=1',
+      '`true` or `1`',
+      '`true` (or `1`)',
+      'set to "true" or "1"',
+    ];
+    const offenders = proseLines()
+      .map((line) => notLimits.reduce((rest, allowed) => rest.split(allowed).join(''), line))
+      .map((line) => line.replace(/\bv\d+\.\d+\.\d+\b/g, ''))
+      .filter((line) => /(?<![\w.-])\d+(?![\w.])/.test(line));
+    expect(offenders).toEqual([]);
+    // Spelled out, a number counts when a unit follows it: "sixty seconds", "three attempts".
+    // "one" is left out: "one message", "one bucket" name a single thing, and "one per
+    // second" is caught by the phrase list above.
+    const spelled = new RegExp(
+      String.raw`\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|hundred|thousand)\s+` +
+        String.raw`(?:seconds?|minutes?|hours?|days?|requests?|attempts?|messages?|calls?|units?|sessions?|orders?|generations?|resets?|reviews?)\b`,
+      'i',
+    );
+    expect(proseLines().filter((line) => spelled.test(line))).toEqual([]);
   });
 
   it('does not promise self-hosted shops the limits without the proxy-trust variable', () => {
