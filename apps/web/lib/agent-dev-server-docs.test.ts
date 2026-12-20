@@ -20,7 +20,10 @@ import { join } from 'node:path';
  * shell blocks of the runbooks an agent executes are — plus any `curl`/`wget`
  * in any fence, since an agent copies a call out of a `text` block as readily.
  * APP-DEVSERVER-DOCS-TEST-NITS widened the rule to every way a step goes wrong
- * that it used to miss; the "catches every way" test pins each one.
+ * that it used to miss; the "catches every way" test pins each one. Since
+ * APP-DOCS-RUNBOOK-ALLOWLIST a shell fence may run only the closed set of
+ * commands the pages use (RUNBOOK_COMMANDS), and a curl only the pages' options:
+ * every round of a denylist found one more way to spell a call it did not see.
  */
 const WEB = join(__dirname, '..');
 const read = (rel: string) => readFileSync(join(WEB, rel), 'utf8');
@@ -233,8 +236,76 @@ function tokenize(lines: string[]): string[] | null {
   return out;
 }
 
-/** Starts a dev server any way but `dev:agent`: `pnpm dev`, `pnpm run dev &`, `npm run dev`, `npx next dev`, … */
-const STARTS_PLAIN_DEV = /\b(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?dev(?![:\w-])|\bnext\s+dev\b/;
+/** A simple command's words, quotes and escapes kept (tokenize() has checked that every quote closes). */
+function words(cmd: string): string[] {
+  return cmd.match(/(?:[^ \t'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+/g) ?? [];
+}
+
+/**
+ * The closed set a shell fence may run (APP-DOCS-RUNBOOK-ALLOWLIST), measured from the two live runbook
+ * pages on 2026-12-20; the "every entry is used" test keeps it from growing past them. An entry of more
+ * than one word pins the subcommand too (`pnpm dev:agent`, never `pnpm dev`). A command matches only when
+ * its words ARE the entry's, as typed: `c"ur"l`, `\curl`, `/usr/bin/curl`, `cu?l`, `{ …; }`, `builtin`,
+ * `command`, `eval`, `sh`, `env`, `xargs` and every other program are outside it, so no second shell pass,
+ * runner or spelling has to be recognised one by one. A runbook that needs a new program goes red until
+ * the program is added here.
+ */
+const RUNBOOK_COMMANDS = [
+  '[', 'break', 'cat', 'cd', 'curl', 'done', 'echo', 'fi', 'gh repo create', 'grep', 'kill',
+  'npx create-cartwright@latest', 'npx vercel', 'pnpm build', 'pnpm dev:agent', 'pnpm exec tsx', 'pnpm start',
+  'rm', 'sed', 'seq', 'sleep', 'tail', 'test',
+];
+/** The keywords on the pages that run the next word as the command; `for NAME in …` runs none. */
+const KEYWORDS = new Set(['if', 'then', 'do', '!']);
+const ASSIGNMENT = /^[A-Za-z_]\w*=/;
+
+/**
+ * The RUNBOOK_COMMANDS entry a simple command runs; `''` when it runs none (assignments only, a bare
+ * keyword, a `for` header); null when it is outside the set, a variable set for one command included
+ * (`http_proxy=… curl` sends the call elsewhere, and no page does it).
+ */
+function runbookEntry(ws: string[]): string | null {
+  let k = 0;
+  while (KEYWORDS.has(ws[k])) k++;
+  if (ws.slice(k).every((w) => ASSIGNMENT.test(w))) return '';
+  if (ASSIGNMENT.test(ws[k])) return null;
+  if (ws[k] === 'for' && /^[A-Za-z_]\w*$/.test(ws[k + 1] ?? '') && ws[k + 2] === 'in') return '';
+  return RUNBOOK_COMMANDS.find((e) => e.split(' ').every((w, j) => ws[k + j] === w)) ?? null;
+}
+
+/** curl's options on the pages: the flag letters, and the options whose value is the next word. */
+const CURL_FLAGS = 'sLI';
+const CURL_VALUE = ['-o', '-w', '-m', '-X', '-H', '-d'];
+/** A redirection word (`2>&1`, `&>/dev/null`, `0<&-`, `>|x`); a bare operator takes the next word as its target. */
+const REDIRECTION = /^(?:\d*(?:>>|>&|>\||<&|>|<)|&>>?)/;
+/** A URL whose whole origin is "$BASE" (or the deploy/poll "$URL"); a plain path may follow. */
+const BASE_URL = /^"\$(?:BASE|URL|\{BASE\}|\{URL\})(?:\/[\w./-]*)?"$/;
+
+/**
+ * Whether a simple command names an HTTP client (after quote removal) and is not a curl to "$BASE": its
+ * name is `curl` as typed, after the keywords only, and every other word is a redirection, one of the
+ * pages' curl options (its value included), or a BASE_URL, of which there is at least one. A "$BASE" in a
+ * header, a data value or an output file clears nothing, and an option no page uses (a proxy, a config
+ * file, zsh's `>!`) is refused rather than read.
+ */
+function strayCall(ws: string[]): boolean {
+  if (!/\b(?:curl|wget)\b/.test(ws.join(' ').replace(/["'\\]/g, ''))) return false;
+  let k = 0;
+  while (KEYWORDS.has(ws[k])) k++;
+  if (ws[k] !== 'curl') return true;
+  let urls = 0;
+  for (let i = k + 1; i < ws.length; i++) {
+    const op = REDIRECTION.exec(ws[i]);
+    if (op) {
+      if (/^[!|&<>]/.test(ws[i].slice(op[0].length))) return true;
+      if (op[0] === ws[i]) i++;
+    } else if (CURL_VALUE.includes(ws[i])) {
+      if (++i >= ws.length) return true;
+    } else if (BASE_URL.test(ws[i])) urls++;
+    else if (!new RegExp(`^-[${CURL_FLAGS}]+$`).test(ws[i])) return true;
+  }
+  return urls === 0;
+}
 
 /** What the runbook rule finds wrong in a page; empty when it holds. */
 function violations(mdx: string): string[] {
@@ -250,13 +321,16 @@ function violations(mdx: string): string[] {
     const { cmds, unsupported } = commands(lines);
     // A shell fence refuses what the reader does not model; any other fence only where a call is at stake.
     for (const text of unsupported) {
-      if (shell || /\b(?:curl|wget)\b/.test(text.replace(/\\\n/g, ''))) found.push(`unsupported shell form in a runbook fence: ${text}`);
+      if (shell || /\b(?:curl|wget)\b/.test(text.replace(/\\\n/g, '').replace(/["'\\]/g, ''))) {
+        found.push(`unsupported shell form in a runbook fence: ${text}`);
+      }
     }
     for (const cmd of cmds) {
-      if (shell && STARTS_PLAIN_DEV.test(cmd)) found.push(`starts a dev server without dev:agent: ${cmd}`);
-      if (/\b(?:curl|wget)\b/.test(cmd) && !/"\$\{?(?:BASE|URL)\b/.test(cmd)) {
-        found.push(`an HTTP call that does not target "$BASE" (or the deploy/poll "$URL"): ${cmd}`);
+      const ws = words(cmd);
+      if (shell && runbookEntry(ws) === null) {
+        found.push(`runs a command outside RUNBOOK_COMMANDS (add a program there only once a runbook page uses it): ${cmd}`);
       }
+      if (strayCall(ws)) found.push(`an HTTP call that is not a curl to "$BASE" (or the deploy/poll "$URL"): ${cmd}`);
     }
   }
   return found;
@@ -359,8 +433,56 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'a # mid-word on a continued line after a $(…)': fence('bash', 'echo $(date)x\\\n#; curl -s http://localhost:3001/'),
       'a quote open across a line with a # beside a $(…)': fence('bash', 'echo "$(date)" " #1 \\\n #2"; curl -s http://localhost:3001/'),
       'a # in a "…" opened on the line before': fence('bash', 'X=$(date) && echo "hello \\\n #1"; curl -s http://localhost:3001/'),
+      // Outside RUNBOOK_COMMANDS (APP-DOCS-RUNBOOK-ALLOWLIST): the bypasses the denylist rounds found
+      // (app#504, the braces branch R1–R3), each refused by name, none recognised one by one.
+      'a zsh always block': fence('zsh', '{ echo "$BASE" } always { curl -s http://localhost:3001/ }'),
+      'a { …; } group': fence('bash', '{ echo "$BASE"; }'),
+      'brace expansion that spells pnpm dev': fence('bash', '{pnpm,} dev &'),
+      'builtin -- eval': fence('bash', "builtin -- eval '/usr/bin/cu?l -s http://localhost:3001/'"),
+      'command -- a name from a variable': fence('bash', 'command -- "$X" -s http://localhost:3001/'),
+      'time -p before a glob name': fence('bash', 'time -p /usr/bin/cu?l -s http://localhost:3001/'),
+      'exec -a before a glob name': fence('bash', 'exec -a x /usr/bin/cu?l -s http://localhost:3001/'),
+      'a shell on stdin with an operand': fence('bash', "echo '/usr/bin/cu?l -s http://localhost:3001/' | sh -s x"),
+      'bash -s "$BASE" on stdin': fence('bash', "echo '/usr/bin/cu?l -s http://localhost:3001/' | bash -s \"$BASE\""),
+      'a shell reading /dev/stdin': fence('bash', "echo '/usr/bin/cu?l -s http://localhost:3001/' | sh /dev/stdin"),
+      'a shell reading /dev/fd/0': fence('bash', "echo '/usr/bin/cu?l -s http://localhost:3001/' | bash /dev/fd/0"),
+      'a shell on stdin with -o': fence('bash', "echo '/usr/bin/cu?l -s http://localhost:3001/' | sh -o errexit"),
+      'a shell on stdin with +e': fence('bash', "echo '/usr/bin/cu?l -s http://localhost:3001/' | sh +e"),
+      'source -- /dev/stdin': fence('bash', "echo '/usr/bin/cu?l -s http://localhost:3001/' | source -- /dev/stdin"),
+      '. -- /dev/stdin': fence('bash', "echo '/usr/bin/cu?l -s http://localhost:3001/' | . -- /dev/stdin"),
+      'eval': fence('bash', "eval '/usr/bin/cu?l -s http://localhost:3001/'"),
+      'alias': fence('zsh', "alias -g U='/usr/bin/cu?l -s http://localhost:3001/'"),
+      'trap': fence('bash', "trap '/usr/bin/cu?l -s http://localhost:3001/' EXIT"),
+      'env -S': fence('bash', `env -S "sh -c '/usr/bin/cu?l -s http://localhost:3001/'"`),
+      'a curl spelled c"ur"l': fence('bash', 'c"ur"l -s "$BASE/en"'),
+      'a curl by its path': fence('bash', '/usr/bin/curl -s "$BASE/en"'),
+      'a glob name': fence('bash', '/usr/bin/cu?l -s http://localhost:3001/'),
+      'pnpm with a subcommand no page runs': fence('bash', 'pnpm exec next dev'),
+      'npx with a package no page runs': fence('bash', 'npx -y serve'),
+      'a variable set for one command': fence('bash', 'http_proxy=http://localhost:3001 curl -s "$BASE/en"'),
+      'a variable set for an allowed command': fence('bash', 'NODE_OPTIONS="--require ./hook.js" pnpm build'),
+      // Not on the pages (measured 2026-12-20), so refused until a page uses them — by name, not because an
+      // argument ends in a shell's name (the false positive the denylist had).
+      'mkdir is on no page': fence('bash', 'mkdir -p app/dash'),
+      'command is on no page': fence('bash', 'command -v bash'),
+      // A curl is cleared only by its own URL argument, and only with the pages' options.
+      '"$BASE" in a header': fence('bash', 'curl -s http://localhost:3001/ -H "X: $BASE"'),
+      '"$BASE" as a data value': fence('bash', 'curl -s -d "$BASE" http://localhost:3001/'),
+      '"$BASE" as the output file': fence('bash', 'curl -s -o "$BASE" http://localhost:3001/'),
+      'a second URL beside "$BASE"': fence('bash', 'curl -s "$BASE/en" http://localhost:3001/'),
+      '"$BASE" as userinfo before another host': fence('bash', 'curl -s "$BASE@127.0.0.1:3001/"'),
+      'a proxy option': fence('bash', 'curl -sx http://localhost:3001 "$BASE/en"'),
+      'a long option no page uses': fence('bash', 'curl --proxy http://localhost:3001/ "$BASE/en"'),
+      'a config file': fence('bash', 'curl -K my.cfg "$BASE/en"'),
+      'a value-taking option with no value': fence('bash', 'curl -s "$BASE/en" -H'),
+      "zsh's >! takes the next word as its target": fence('zsh', 'curl -s >! -H http://localhost:3001/ "$BASE/en"'),
+      'an all-digit word before &> is an argument': fence('bash', 'curl -s 2130706433&>/dev/null "$BASE/en"'),
+      'a curl with no URL': fence('bash', 'echo "$BASE" | xargs curl -s'),
+      'a curl spelled c"ur"l in a text fence': fence('text', 'c"ur"l -s "$BASE/en"'),
+      'a variable set for a curl in a text fence': fence('text', 'http_proxy=http://localhost:3001 curl -s "$BASE/en"'),
     };
-    for (const [name, mdx] of Object.entries(BAD)) expect(violations(mdx), name).not.toEqual([]);
+    // Every row at once, so a red run names each row that went green.
+    expect(Object.keys(BAD).filter((name) => violations(BAD[name]).length === 0), 'BAD rows the rule passes').toEqual([]);
     const GOOD: Record<string, string> = {
       'pnpm dev:agent': fence('bash', 'pnpm dev:agent > /tmp/cartwright-dev.log 2>&1 &'),
       '"next dev" in a comment': fence('bash', 'SERVER_PID=$(cat .cartwright/dev-pid)  # the next dev an earlier call started'),
@@ -385,9 +507,15 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'a $(…) with quotes inside "…"': fence('bash', `[ "$(curl -sL -o /dev/null -w '%{http_code}' "$URL")" = 200 ] && break`),
       'a $(…) beside the URL': fence('bash', 'curl -s 2>&1 &>/dev/null 0<&- -d "$(cat body.json)" "$BASE/en"'),
       'a $(…) on a continued line': fence('bash', 'curl -s -X POST \\\n  "$BASE/api" -d "$(cat body.json)"'),
-      'a # straight after ; behind a $(…) is a comment': fence('bash', 'X=$(date);# curl -s http://localhost:3001/'),
+      'a # straight after ; behind a $(…) is a comment': fence('bash', 'X=$(cat x);# curl -s http://localhost:3001/'),
+      // An argument that names a shell or a client runs nothing (the denylist flagged these).
+      'a path ending in a shell name': fence('bash', 'curl -s "$BASE/dash"'),
+      'a file named after a shell': fence('bash', 'rm -f app/dash && grep -q bash app/env'),
+      'a "${BASE}" URL': fence('bash', 'curl -s "${BASE}/en"'),
+      'curl run by if !': fence('bash', 'if ! curl -s "$BASE/en"; then echo down; fi'),
+      'a for loop': fence('bash', 'for i in $(seq 3); do sleep 1; done'),
     };
-    for (const [name, mdx] of Object.entries(GOOD)) expect(violations(mdx), name).toEqual([]);
+    expect(Object.keys(GOOD).filter((name) => violations(GOOD[name]).length > 0).map((name) => [name, violations(GOOD[name])]), 'GOOD rows the rule flags').toEqual([]);
   });
 
   it.each([
@@ -445,6 +573,20 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'X="$()"',
       'curl -d "a;b" "$BASE/en"',
     ]);
+  });
+
+  it('every RUNBOOK_COMMANDS entry and curl option is one a live runbook page uses (the set is measured, not grown)', () => {
+    const used = new Set<string>();
+    for (const rel of AGENT_RUNBOOKS) {
+      for (const cmd of commands(shellLines(read(rel))).cmds) {
+        const ws = words(cmd);
+        used.add(runbookEntry(ws) ?? '');
+        if (ws[0] === 'curl') for (const w of ws) used.add(/^-[a-zA-Z]+$/.test(w) && !CURL_VALUE.includes(w) ? `flags${w}` : w);
+      }
+    }
+    for (const entry of RUNBOOK_COMMANDS) expect(used.has(entry), `no page runs ${entry}`).toBe(true);
+    for (const opt of CURL_VALUE) expect(used.has(opt), `no page's curl uses ${opt}`).toBe(true);
+    for (const letter of CURL_FLAGS) expect([...used].some((w) => w.startsWith('flags-') && w.includes(letter)), `no page's curl uses -${letter}`).toBe(true);
   });
 
   it('the quick start never gives a port-3000 URL as a fact, anywhere on the page', () => {
