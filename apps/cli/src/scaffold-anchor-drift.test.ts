@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { DEFAULT_REF } from "./refs";
 import { MODERN_WEB_MD } from "./inject";
@@ -55,9 +55,10 @@ import {
  *     Each case therefore states what must be TRUE of the patched output.
  *  2. **A skipped gate is a silent pass.** In CI a fetch failure FAILS. A 404
  *     fails everywhere: GitHub answering "no such tag" is not being offline.
- *     Only a local run with no answer at all may skip — after asking a local
- *     engine checkout for the tag when `$CARTWRIGHT_ENGINE_DIR` names one — and
- *     the skip names its reason in the reporter and on stderr.
+ *     A local run with no answer at all reads the anchors' files at the tag from
+ *     the engine checkout `$CARTWRIGHT_ENGINE_DIR` names (`git show <ref>:<path>`)
+ *     and runs every case against them. Only with no such checkout may it skip,
+ *     and the skip names its reason in the reporter and on stderr.
  */
 
 const TEMPLATE_REPO = "Teloz1870/cartwright-template";
@@ -94,26 +95,44 @@ type NeededFile = (typeof NEEDED)[number];
  */
 type FetchFailure = { kind: "answered" | "unreachable"; detail: string };
 
-/** What an offline local run can learn from `$CARTWRIGHT_ENGINE_DIR`'s tags. */
+/** What `git tag --list` in `$CARTWRIGHT_ENGINE_DIR` says about DEFAULT_REF. */
 type EngineTag = "present" | "absent" | "unknown";
 
+/**
+ * What an offline local run learned from `$CARTWRIGHT_ENGINE_DIR`. The mirror
+ * is an rsync of the engine minus secrets and private workflows, so every
+ * NEEDED file at the engine's tag is the template's file at that tag:
+ *  - `read`:    every NEEDED file came out of the tag's git objects;
+ *  - `absent`:  the checkout has no such tag;
+ *  - `missing`: the tag is there, a file the anchors read is not — drift;
+ *  - `unknown`: no checkout named, or git could not answer.
+ */
+type EngineRead =
+  | { state: "read"; files: Map<NeededFile, string> }
+  | { state: "absent" }
+  | { state: "missing"; detail: string }
+  | { state: "unknown"; detail: string };
+
+/** The part of an `EngineRead` the verdict needs: the files stay out of the pure rule. */
+type EngineEvidence = Exclude<EngineRead, { state: "read" }> | { state: "read" };
+
 type GateVerdict =
-  | { action: "run" }
+  | { action: "run"; note?: string }
   | { action: "fail"; message: string }
   | { action: "skip"; message: string };
 
 /**
  * The one rule for whether the anchor cases run, fail or skip. Pure, so the
  * rule itself is pinned below — a skip is only ever "unreachable, not CI, and
- * no offline evidence that the tag is missing", and it always names why.
+ * no engine checkout that could answer", and it always names why.
  */
 function anchorGateVerdict(input: {
   failure: FetchFailure | null;
   ci: boolean;
-  engineTag: EngineTag;
+  engine: EngineEvidence;
   ref: string;
 }): GateVerdict {
-  const { failure, ci, engineTag, ref } = input;
+  const { failure, ci, engine, ref } = input;
   if (!failure) return { action: "run" };
   const where = `${TEMPLATE_REPO}@${ref}`;
   if (failure.kind === "answered") {
@@ -134,7 +153,7 @@ function anchorGateVerdict(input: {
         `Cause: ${failure.detail}`,
     };
   }
-  if (engineTag === "absent") {
+  if (engine.state === "absent") {
     return {
       action: "fail",
       message:
@@ -143,14 +162,27 @@ function anchorGateVerdict(input: {
         `or that checkout is stale: run \`git fetch --tags\` there.`,
     };
   }
-  const tagNote =
-    engineTag === "present"
-      ? `tag ${ref} exists in $${ENGINE_DIR_ENV}, but the anchors themselves are unverified`
-      : `tag ${ref} and the anchors are both unverified; set $${ENGINE_DIR_ENV} to an engine ` +
-        `checkout to check the tag without network`;
+  if (engine.state === "missing") {
+    return {
+      action: "fail",
+      message:
+        `anchor-drift gate: offline (${failure.detail}); tag ${ref} is in $${ENGINE_DIR_ENV}, ` +
+        `but a file the anchors read is not at it: ${engine.detail}. That is drift, not an outage.`,
+    };
+  }
+  if (engine.state === "read") {
+    return {
+      action: "run",
+      note:
+        `anchor-drift: offline (${failure.detail}) — anchors checked against \`git show ${ref}:<path>\` ` +
+        `in $${ENGINE_DIR_ENV}, the engine tag the template mirrors`,
+    };
+  }
   return {
     action: "skip",
-    message: `anchor-drift SKIPPED (offline, not CI): ${failure.detail} — ${tagNote}`,
+    message:
+      `anchor-drift SKIPPED (offline, not CI): ${failure.detail} — tag ${ref} and the anchors ` +
+      `are unverified: ${engine.detail}`,
   };
 }
 
@@ -176,6 +208,42 @@ function engineTagState(dir: string | undefined, ref: string): EngineTag {
   if (res.status !== 0) return "unknown"; // not a git repo, git missing, …
   const tags = res.stdout.split("\n").map((t) => t.trim()).filter(Boolean);
   return tags.includes(ref) ? "present" : "absent";
+}
+
+/**
+ * Reads every NEEDED file at tag `ref` out of a local engine checkout's git
+ * objects (`git show refs/tags/<ref>:<path>`) — never its working tree, never
+ * HEAD, never the network. Before this, an offline run with the tag present
+ * skipped: it knew the tag existed and nothing about the anchors.
+ */
+function readEngineAt(dir: string | undefined, ref: string): EngineRead {
+  if (!dir) {
+    return { state: "unknown", detail: `set $${ENGINE_DIR_ENV} to an engine checkout to check them without network` };
+  }
+  const tag = engineTagState(dir, ref);
+  if (tag === "absent") return { state: "absent" };
+  if (tag === "unknown") return { state: "unknown", detail: `$${ENGINE_DIR_ENV}=${dir} is not a git checkout git can read` };
+  const read = new Map<NeededFile, string>();
+  for (const path of NEEDED) {
+    const res = spawnSync("git", ["-C", dir, "show", "--no-textconv", `refs/tags/${ref}:${path}`], {
+      encoding: "utf8",
+      // LC_ALL=C: the "not in that tree" check below reads git's own words.
+      env: { ...isolatedGitEnv(), LC_ALL: "C" },
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    if (res.status !== 0) {
+      const err = (res.stderr ?? "").trim() || String(res.error ?? `exit ${res.status}`);
+      const detail = `git show ${ref}:${path}: ${err}`;
+      return /does not exist in|exists on disk, but not in/.test(err)
+        ? { state: "missing", detail }
+        : { state: "unknown", detail };
+    }
+    // Same rule as an empty HTTP body: an empty file would make every anchor vacuously pass.
+    if (res.stdout.trim().length === 0) return { state: "missing", detail: `${ref}:${path} is empty` };
+    read.set(path, res.stdout);
+  }
+  return { state: "read", files: read };
 }
 
 const files = new Map<NeededFile, string>();
@@ -212,26 +280,52 @@ async function fetchNeeded(path: NeededFile): Promise<FetchFailure | null> {
   return null;
 }
 
-beforeAll(async () => {
+/**
+ * Fetches the template, decides the verdict, and — offline with an engine
+ * checkout that has the tag — swaps in the tag's files, so the anchor cases
+ * below run against them instead of skipping. Parameterised so the wiring is
+ * pinned below, not only the pure rule.
+ */
+async function resolveGate(env: {
+  ci: boolean;
+  engineDir: string | undefined;
+  log: (line: string) => void;
+}): Promise<void> {
   const failures = (await Promise.all(NEEDED.map(fetchNeeded))).filter(
     (f): f is FetchFailure => f !== null,
   );
   // One definitive answer outweighs any number of outages.
   fetchFailure = failures.find((f) => f.kind === "answered") ?? failures[0] ?? null;
-  const ci = Boolean(process.env.CI);
+  // Only consulted offline and outside CI, so CI never spawns git for it.
+  const engine: EngineRead =
+    fetchFailure?.kind === "unreachable" && !env.ci
+      ? readEngineAt(env.engineDir, DEFAULT_REF)
+      : { state: "unknown", detail: "not consulted" };
   verdict = anchorGateVerdict({
     failure: fetchFailure,
-    ci,
-    // Only consulted offline and outside CI, so CI never spawns git for it.
-    engineTag:
-      fetchFailure?.kind === "unreachable" && !ci
-        ? engineTagState(process.env[ENGINE_DIR_ENV], DEFAULT_REF)
-        : "unknown",
+    ci: env.ci,
+    engine: engine.state === "read" ? { state: "read" } : engine,
     ref: DEFAULT_REF,
   });
+  if (verdict.action === "run" && engine.state === "read") {
+    // One source for every case: never half template, half engine.
+    files.clear();
+    for (const [path, src] of engine.files) files.set(path, src);
+  }
   // Once, on stderr, where a green run still shows it.
-  if (verdict.action === "skip") process.stderr.write(`\n[${verdict.message}]\n\n`);
-}, NET_TIMEOUT_MS);
+  if (verdict.action === "skip") env.log(`\n[${verdict.message}]\n\n`);
+  if (verdict.action === "run" && verdict.note) env.log(`\n[${verdict.note}]\n\n`);
+}
+
+beforeAll(
+  () =>
+    resolveGate({
+      ci: Boolean(process.env.CI),
+      engineDir: process.env[ENGINE_DIR_ENV],
+      log: (line) => process.stderr.write(line),
+    }),
+  NET_TIMEOUT_MS,
+);
 
 /**
  * Returns the file, or fails/skips per `anchorGateVerdict`. Never returns "" —
@@ -524,45 +618,82 @@ describe("anchor-drift gate: when it runs, fails or skips", () => {
   const ref = "v99.0.0";
   const notFound: FetchFailure = { kind: "answered", detail: "GET brand.config.ts @ v99.0.0 → HTTP 404" };
   const offline: FetchFailure = { kind: "unreachable", detail: "GET brand.config.ts: TypeError: fetch failed" };
-  const v = (failure: FetchFailure | null, ci: boolean, engineTag: EngineTag) =>
-    anchorGateVerdict({ failure, ci, engineTag, ref });
+  const engines: EngineEvidence[] = [
+    { state: "read" },
+    { state: "absent" },
+    { state: "missing", detail: "git show v99.0.0:designs/index.ts: fatal: path does not exist" },
+    { state: "unknown", detail: "not consulted" },
+  ];
+  const v = (failure: FetchFailure | null, ci: boolean, engine: EngineEvidence) =>
+    anchorGateVerdict({ failure, ci, engine, ref });
 
   it("runs the anchors when every file was read", () => {
-    expect(v(null, false, "unknown")).toEqual({ action: "run" });
-    expect(v(null, true, "unknown")).toEqual({ action: "run" });
+    expect(v(null, false, { state: "unknown", detail: "not consulted" })).toEqual({ action: "run" });
+    expect(v(null, true, { state: "unknown", detail: "not consulted" })).toEqual({ action: "run" });
   });
 
   it("fails on a 404 outside CI too — GitHub answering 'no such tag' is not being offline", () => {
-    for (const engineTag of ["present", "absent", "unknown"] as const) {
-      const out = v(notFound, false, engineTag);
-      expect(out.action, `engineTag=${engineTag}`).toBe("fail");
+    for (const engine of engines) {
+      const out = v(notFound, false, engine);
+      expect(out.action, `engine=${engine.state}`).toBe("fail");
       expect(out.action === "fail" && out.message).toContain("HTTP 404");
     }
-    expect(v(notFound, true, "unknown").action).toBe("fail");
+    expect(v(notFound, true, { state: "unknown", detail: "not consulted" }).action).toBe("fail");
   });
 
   it("fails in CI when the template is unreachable, whatever a local checkout says", () => {
-    for (const engineTag of ["present", "absent", "unknown"] as const) {
-      expect(v(offline, true, engineTag).action, `engineTag=${engineTag}`).toBe("fail");
+    for (const engine of engines) {
+      expect(v(offline, true, engine).action, `engine=${engine.state}`).toBe("fail");
     }
   });
 
   it("fails offline when the configured engine checkout has no such tag", () => {
-    const out = v(offline, false, "absent");
+    const out = v(offline, false, { state: "absent" });
     expect(out.action).toBe("fail");
     expect(out.action === "fail" && out.message).toContain(ENGINE_DIR_ENV);
   });
 
-  it("skips offline only with a reason that names the cause and what stays unverified", () => {
-    const known = v(offline, false, "present");
-    expect(known.action).toBe("skip");
-    expect(known.action === "skip" && known.message).toContain("fetch failed");
-    expect(known.action === "skip" && known.message).toContain(`tag ${ref} exists`);
+  it("fails offline when the tag is in the engine checkout but a file the anchors read is not", () => {
+    const out = v(offline, false, engines[2]);
+    expect(out.action).toBe("fail");
+    expect(out.action === "fail" && out.message).toContain("designs/index.ts");
+  });
 
-    const blind = v(offline, false, "unknown");
+  it("runs offline against the engine tag's files, and says that is where they came from", () => {
+    const out = v(offline, false, { state: "read" });
+    expect(out.action).toBe("run");
+    expect(out.action === "run" && out.note).toContain("fetch failed");
+    expect(out.action === "run" && out.note).toContain(`git show ${ref}:<path>`);
+    expect(out.action === "run" && out.note).toContain(ENGINE_DIR_ENV);
+  });
+
+  it("skips offline only with a reason that names the cause and what stays unverified", () => {
+    const blind = v(offline, false, { state: "unknown", detail: "no checkout named" });
     expect(blind.action).toBe("skip");
     expect(blind.action === "skip" && blind.message).toContain("fetch failed");
-    expect(blind.action === "skip" && blind.message).toContain(ENGINE_DIR_ENV);
+    expect(blind.action === "skip" && blind.message).toContain("no checkout named");
+    expect(blind.action === "skip" && blind.message).toContain("unverified");
+  });
+
+  it("puts the skip reason in the reporter's skip note, not a bare skip", () => {
+    // The stderr line is easy to scroll past; the note is what `vitest` lists
+    // beside the skipped case. A bare `ctx.skip()` dropped it and stayed green.
+    const saved = verdict;
+    const message = "anchor-drift SKIPPED (offline, not CI): the reason";
+    const notes: Array<string | undefined> = [];
+    const ctx = {
+      skip: (note?: string): never => {
+        notes.push(note);
+        throw new Error("skipped");
+      },
+    };
+    try {
+      verdict = { action: "skip", message };
+      expect(() => templateFile(ctx, "brand.config.ts")).toThrow("skipped");
+      expect(notes).toEqual([message]);
+    } finally {
+      verdict = saved;
+    }
   });
 
   it("classifies a 404 or an empty body as an answer, and a thrown fetch or a 5xx as unreachable", async () => {
@@ -588,11 +719,11 @@ describe("anchor-drift gate: when it runs, fails or skips", () => {
   });
 
   /**
-   * A throwaway repo with the given tags. Isolated from the caller's git state
-   * (`GIT_*` stripped, no global/system config, no hooks), and every step must
-   * succeed — a silently failed commit would turn "present" into a false red.
+   * A throwaway repo. Isolated from the caller's git state (`GIT_*` stripped,
+   * no global/system config, no hooks), and every step must succeed — a
+   * silently failed commit would turn "present" into a false red.
    */
-  function taggedRepo(tags: string[]): string {
+  function scratchRepo() {
     const dir = mkdtempSync(join(tmpdir(), "cw-anchor-tags-"));
     const env = { ...isolatedGitEnv(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
     const git = (...args: string[]) => {
@@ -603,10 +734,37 @@ describe("anchor-drift gate: when it runs, fails or skips", () => {
       );
       expect(res.status, `git ${args.join(" ")}: ${res.stderr}`).toBe(0);
     };
+    const write = (path: string, src: string) => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), src);
+    };
+    const commit = () => {
+      git("add", "-A");
+      git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x");
+    };
     git("init", "-q");
-    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x");
-    for (const tag of tags) git("tag", tag);
-    return dir;
+    return { dir, git, write, commit };
+  }
+
+  /** A throwaway repo with the given tags on one empty commit. */
+  function taggedRepo(tags: string[]): string {
+    const repo = scratchRepo();
+    repo.commit();
+    for (const tag of tags) repo.git("tag", tag);
+    return repo.dir;
+  }
+
+  /** Every NEEDED file, each with a body that names where it came from. */
+  const tree = (origin: string, without: NeededFile[] = []) =>
+    NEEDED.filter((p) => !without.includes(p)).map((p) => [p, `${origin}:${p}\n`] as const);
+
+  /** An engine checkout: `files` committed and tagged `tag`. */
+  function engineRepo(tag: string, files: ReadonlyArray<readonly [string, string]>) {
+    const repo = scratchRepo();
+    for (const [path, src] of files) repo.write(path, src);
+    repo.commit();
+    repo.git("tag", tag);
+    return repo;
   }
 
   it("reads the tag from a local engine checkout without the network", () => {
@@ -620,6 +778,112 @@ describe("anchor-drift gate: when it runs, fails or skips", () => {
       expect(engineTagState(join(dir, "no-such-dir"), ref)).toBe("unknown");
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads every file the anchors need at the tag — not at HEAD, not from the working tree", () => {
+    const repo = engineRepo("v1.2.3", tree("tag"));
+    try {
+      // The checkout moved on after the tag, and has an uncommitted edit on top.
+      repo.write("brand.config.ts", "head:brand.config.ts\n");
+      repo.commit();
+      repo.write("brand.config.ts", "worktree:brand.config.ts\n");
+      repo.write("designs/index.ts", "worktree:designs/index.ts\n");
+
+      const out = readEngineAt(repo.dir, "v1.2.3");
+      expect(out.state).toBe("read");
+      const read = out.state === "read" ? out.files : new Map();
+      expect([...read.keys()].sort()).toEqual([...NEEDED].sort());
+      for (const path of NEEDED) expect(read.get(path), path).toBe(`tag:${path}\n`);
+    } finally {
+      rmSync(repo.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("calls a file the anchors read that is not at the tag drift, on disk or not", () => {
+    const repo = engineRepo("v1.2.3", tree("tag", ["designs/index.ts"]));
+    try {
+      // A localized git words "not in that tree" in German, which the check
+      // does not read: the lookup must ask git for its own (C) words.
+      vi.stubEnv("LC_ALL", "de_DE.UTF-8");
+      vi.stubEnv("LANG", "de_DE.UTF-8");
+      vi.stubEnv("LANGUAGE", "de");
+      const gone = readEngineAt(repo.dir, "v1.2.3");
+      expect(gone.state).toBe("missing");
+      expect(gone.state === "missing" && gone.detail).toContain("designs/index.ts");
+
+      // git words it differently when the path is in the working tree.
+      repo.write("designs/index.ts", "worktree:designs/index.ts\n");
+      const onDisk = readEngineAt(repo.dir, "v1.2.3");
+      expect(onDisk.state).toBe("missing");
+      expect(onDisk.state === "missing" && onDisk.detail).toContain("designs/index.ts");
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(repo.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("calls an empty file at the tag drift — it would let every anchor pass without reading anything", () => {
+    const repo = engineRepo("v1.2.3", [...tree("tag", ["AGENTS.md"]), ["AGENTS.md", " \n"]]);
+    try {
+      const out = readEngineAt(repo.dir, "v1.2.3");
+      expect(out.state).toBe("missing");
+      expect(out.state === "missing" && out.detail).toContain("AGENTS.md");
+    } finally {
+      rmSync(repo.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("says absent for a checkout without the tag, and unknown, naming why, with no checkout", () => {
+    const dir = taggedRepo(["v1.2.3"]);
+    try {
+      expect(readEngineAt(dir, "v9.9.9")).toEqual({ state: "absent" });
+      const unset = readEngineAt(undefined, "v1.2.3");
+      expect(unset.state).toBe("unknown");
+      expect(unset.state === "unknown" && unset.detail).toContain(ENGINE_DIR_ENV);
+      const notRepo = readEngineAt(join(dir, "no-such-dir"), "v1.2.3");
+      expect(notRepo.state).toBe("unknown");
+      expect(notRepo.state === "unknown" && notRepo.detail).toContain("no-such-dir");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("offline with the tag in $CARTWRIGHT_ENGINE_DIR, the anchor cases run against the tag's files", async () => {
+    const repo = engineRepo(DEFAULT_REF, tree("engine"));
+    repo.write("brand.config.ts", "worktree:brand.config.ts\n");
+    const saved = { files: new Map(files), verdict, fetchFailure };
+    const lines: string[] = [];
+    const log = (line: string) => void lines.push(line);
+    try {
+      vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("fetch failed"))));
+
+      await resolveGate({ ci: false, engineDir: repo.dir, log });
+      expect(verdict.action).toBe("run");
+      for (const path of NEEDED) expect(files.get(path), path).toBe(`engine:${path}\n`);
+      expect(templateFile({ skip: () => { throw new Error("skipped"); } }, "brand.config.ts")).toBe(
+        "engine:brand.config.ts\n",
+      );
+      expect(lines.join("")).toContain(ENGINE_DIR_ENV);
+
+      // CI never reads a checkout: unreachable there is a failure, whatever it holds.
+      files.clear();
+      await resolveGate({ ci: true, engineDir: repo.dir, log });
+      expect(verdict.action).toBe("fail");
+      expect(files.size).toBe(0);
+
+      // No checkout named: the one case left that may skip, and it says so.
+      lines.length = 0;
+      await resolveGate({ ci: false, engineDir: undefined, log });
+      expect(verdict.action).toBe("skip");
+      expect(lines.join("")).toContain("SKIPPED");
+    } finally {
+      vi.unstubAllGlobals();
+      files.clear();
+      for (const [path, src] of saved.files) files.set(path, src);
+      verdict = saved.verdict;
+      fetchFailure = saved.fetchFailure;
+      rmSync(repo.dir, { recursive: true, force: true });
     }
   });
 
@@ -639,4 +903,23 @@ describe("anchor-drift gate: when it runs, fails or skips", () => {
       rmSync(caller, { recursive: true, force: true });
     }
   });
+
+  it("reads the files from the checkout it is given, not the caller's repo a hook exported", () => {
+    // The caller has the same tag with other bodies: a leaked GIT_DIR reads those.
+    const caller = engineRepo("v1.2.3", tree("caller"));
+    let engine: ReturnType<typeof engineRepo> | undefined;
+    try {
+      vi.stubEnv("GIT_DIR", join(caller.dir, ".git"));
+      vi.stubEnv("GIT_INDEX_FILE", join(caller.dir, ".git", "index"));
+      engine = engineRepo("v1.2.3", tree("engine"));
+      const out = readEngineAt(engine.dir, "v1.2.3");
+      expect(out.state).toBe("read");
+      expect(out.state === "read" && out.files.get("brand.config.ts")).toBe("engine:brand.config.ts\n");
+    } finally {
+      vi.unstubAllEnvs();
+      if (engine) rmSync(engine.dir, { recursive: true, force: true });
+      rmSync(caller.dir, { recursive: true, force: true });
+    }
+  });
 });
+
