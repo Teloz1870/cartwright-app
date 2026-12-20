@@ -1,5 +1,12 @@
 # create-cartwright
 
+## 2.9.25
+
+### Patch Changes
+
+- d61e9cb: A light scaffold's `.cartwright/profile.json` → `keptDesigns` and the "Cartwright Light" note now also name `crema`, `ember` and `agentic-showcase`, the three design packs light has always kept on disk without listing them; the packs in your project do not change.
+- bc68723: Bump default template ref to v0.71.0 (was v0.70.0).
+
 ## 2.9.24
 
 ### Patch Changes
