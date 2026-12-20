@@ -803,6 +803,11 @@ describe("anchor-drift gate: when it runs, fails or skips", () => {
   it("calls a file the anchors read that is not at the tag drift, on disk or not", () => {
     const repo = engineRepo("v1.2.3", tree("tag", ["designs/index.ts"]));
     try {
+      // A localized git words "not in that tree" in German, which the check
+      // does not read: the lookup must ask git for its own (C) words.
+      vi.stubEnv("LC_ALL", "de_DE.UTF-8");
+      vi.stubEnv("LANG", "de_DE.UTF-8");
+      vi.stubEnv("LANGUAGE", "de");
       const gone = readEngineAt(repo.dir, "v1.2.3");
       expect(gone.state).toBe("missing");
       expect(gone.state === "missing" && gone.detail).toContain("designs/index.ts");
@@ -813,6 +818,7 @@ describe("anchor-drift gate: when it runs, fails or skips", () => {
       expect(onDisk.state).toBe("missing");
       expect(onDisk.state === "missing" && onDisk.detail).toContain("designs/index.ts");
     } finally {
+      vi.unstubAllEnvs();
       rmSync(repo.dir, { recursive: true, force: true });
     }
   });
