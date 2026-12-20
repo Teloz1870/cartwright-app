@@ -388,6 +388,7 @@ describe('"Add changeset" step', { timeout: 30_000 }, () => {
     ['v1.2.3', 'template-bump-v1-2-3.md'],
     ['v0.70.0-rc.1', 'template-bump-v0-70-0-rc-1.md'],
     ['v1..2--3.', 'template-bump-v1-2-3.md'],
+    ['.v2.0.0', 'template-bump-v2-0-0.md'],
   ])('names the file for %s without a stray or doubled hyphen', (latest, file) => {
     const res = changesetStep(latest);
     expect(res.status).toBe(0);
