@@ -74,10 +74,9 @@ export async function POST(request: NextRequest) {
   recentAttempts.set(ip, now);
   cleanupOldAttempts();
 
-  // Mint token. 30s total session lifetime; the same key Google bills against
-  // is Cartwright's own (separate from any per-shop key).
-  const expireTime = new Date(now + 60 * 1000).toISOString();
-  const newSessionExpireTime = new Date(now + 30 * 1000).toISOString();
+  // Mint token. The same key Google bills against is Cartwright's own
+  // (separate from any per-shop key). See `demoTokenExpiryTimes`.
+  const { expireTime, newSessionExpireTime } = demoTokenExpiryTimes(now);
   const sessionId = randomUUID();
 
   try {
@@ -119,7 +118,8 @@ export async function POST(request: NextRequest) {
       token: token.name,
       sessionId,
       model: "gemini-2.5-flash-live",
-      expiresAt: newSessionExpireTime,
+      // When Google cuts the session — not the deadline to open it.
+      expiresAt: expireTime,
     });
   } catch (err) {
     console.error("[voice-demo/token] mint failed:", err);
@@ -131,6 +131,46 @@ export async function POST(request: NextRequest) {
       { status: 502 },
     );
   }
+}
+
+/**
+ * The demo's session cap — the "30 seconds" the homepage promises. The
+ * browser countdown (`voice-shop-demo-client.tsx`) starts at the connect and
+ * closes the session when it runs out.
+ */
+const DEMO_SESSION_MS = 30 * 1000;
+
+/**
+ * The window the browser has to OPEN the Live session with the one-use token
+ * (`newSessionExpireTime`). The client asks for the microphone between the
+ * mint and the connect, so this also covers the permission prompt.
+ */
+const DEMO_NEW_SESSION_WINDOW_MS = 30 * 1000;
+
+/**
+ * Google's `AuthToken` (installed `@google/genai`): `expireTime` is when
+ * messages in the session are rejected (Gemini may close it then);
+ * `newSessionExpireTime` is when the token can no longer START a session.
+ * The session cap therefore belongs on `expireTime`, counted from the latest
+ * possible connect: the cut is counted from the mint and the connect lands at
+ * most one window after it, so a session opened at the last moment still gets
+ * its 30 seconds and the browser countdown still closes first. The cut stays
+ * where it was before APP-VOICE-DEMO-TOKEN-SWAP (60 s after the mint): only
+ * the names and the returned `expiresAt` changed, so the demo's cost rail is
+ * no longer than it was.
+ */
+function demoTokenExpiryTimes(now: number): {
+  expireTime: string;
+  newSessionExpireTime: string;
+} {
+  return {
+    expireTime: new Date(
+      now + DEMO_NEW_SESSION_WINDOW_MS + DEMO_SESSION_MS,
+    ).toISOString(),
+    newSessionExpireTime: new Date(
+      now + DEMO_NEW_SESSION_WINDOW_MS,
+    ).toISOString(),
+  };
 }
 
 function cleanupOldAttempts(): void {
