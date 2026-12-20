@@ -286,9 +286,11 @@ const PLAIN_TARGET = /^[\w./-]+$/;
 /**
  * An option value that stays ONE argument, as typed: quoted pieces and plain characters only. An unquoted
  * `$X`, `$()`, `{a,b}`, glob or `<`/`>` would split it, expand it or turn it into a redirection, and so move
- * a later word into a URL slot. `$#` and `$?` expand to a number.
+ * a later word into a URL slot. `$#` and `$?` expand to a number. Inside "…" a `$` may only start `$NAME`
+ * (no `[` after it), `${NAME}`, a `$(…)` (words() sees `$()`), `$#` or `$?`: `"$@"` is no word when no
+ * argument is set, zsh's `"$a[@]"` one per element, and zsh's `"$=X"` splits even inside the quotes.
  */
-const ONE_WORD = /^(?:'[^']*'|"(?:[^"\\]|\\.)*"|[\w./:%@=,+-]|\$[#?])+$/;
+const ONE_WORD = /^(?:'[^']*'|"(?:[^"\\$]|\\.|\$(?:[A-Za-z_]\w*(?![\w[])|\{[A-Za-z_]\w*\}|\(\)|[#?]))*"|[\w./:%@=,+-]|\$[#?])+$/;
 /** A URL whose whole origin is "$BASE" (or the deploy/poll "$URL"); a plain path may follow. */
 const BASE_URL = /^"\$(?:BASE|URL|\{BASE\}|\{URL\})(?:\/[\w./-]*)?"$/;
 
@@ -502,6 +504,13 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'an unquoted variable as a redirection target': fence('bash', 'curl -s >$A "$BASE/en"'),
       'a multi-digit number before > is an argument in zsh': fence('zsh', 'curl -s 2130706433>/dev/null "$BASE/en"'),
       'a bare redirection with no target': fence('bash', 'curl -s "$BASE/en" >'),
+      // A quoted expansion that is not one word (R2): "$@" is none when no argument is set, zsh's "$argv[@]"
+      // and "$path[@]" are one per element, and zsh's "$=X" splits X even inside the quotes.
+      'a quoted "$@" in an option value': fence('bash', 'curl -s -H "$@" -d http://localhost:3001/ "$BASE/en"'),
+      'a quoted "$@" fused to a word in an option value': fence('bash', 'curl -s -H x"$@" -d http://localhost:3001/ "$BASE/en"'),
+      'a quoted zsh "$argv[@]" in an option value': fence('zsh', 'curl -s -H "$argv[@]" -d http://localhost:3001/ "$BASE/en"'),
+      'a quoted zsh "$path[@]" in an option value': fence('zsh', 'curl -s -d "$path[@]" "$BASE/en"'),
+      'a quoted zsh "$=X" in an option value': fence('zsh', 'X="x http://localhost:3001/"\ncurl -s -d "$=X" "$BASE/en"'),
       'a curl with no URL': fence('bash', 'echo "$BASE" | xargs curl -s'),
       'a curl spelled c"ur"l in a text fence': fence('text', 'c"ur"l -s "$BASE/en"'),
       'a variable set for a curl in a text fence': fence('text', 'http_proxy=http://localhost:3001 curl -s "$BASE/en"'),
