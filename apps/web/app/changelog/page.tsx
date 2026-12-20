@@ -38,6 +38,28 @@ type Release = {
 // FALLBACK_ENGINE_VERSION (lib/engine.ts), which the template-bump PR moves.
 const RELEASES: Release[] = [
   {
+    engine: 'v0.71.0',
+    date: 'December 2026',
+    title: 'One order limit for the chat, the voice shop and checkout, and voice sessions that last as long as you set',
+    description: (
+      <>
+        A fix release — <strong>upgrade</strong>. Orders placed through the storefront AI chat, or through the voice
+        shop where the operator has given it <code>orders.create</code>, now count against the checkout&rsquo;s
+        per-client order limit, which v0.70.0 applied to the checkout form only (CW-2026-022, low). Voice-shop sessions
+        now last the configured minutes instead of ending about a minute after they start. No schema change and no new
+        environment variable: no <code>pnpm db:push</code> is needed.
+      </>
+    ),
+    icon: <ShieldCheck className="w-5 h-5 text-cw-terracotta" />,
+    features: [
+      'The orders.create tool behind the storefront chat and the voice shop now draws on the same bucket as the checkout form — five orders in a row, then one every two minutes per client address — and a refused attempt is answered before any stock is taken (CW-2026-022, low). As in the form, a self-hosted shop without CARTWRIGHT_TRUST_PROXY_IP_HEADERS cannot tell its clients apart and applies no per-client limit.',
+      'Voice-shop sessions were cut after about a minute because the voice token had its two expiry times swapped. The configured minutes are now enforced by Google itself, plus one minute of grace, and the token can still only open a session within its first minute.',
+      'On a self-hosted shop without proxy trust, a flood of made-up API keys to /api/v1/tools/* or /api/mcp no longer puts the shop’s own agents into 429: a key that has authenticated gets its own limit there.',
+      'WebMCP tools also register through window.toolManager in browsers that follow the December 2026 spec; browsers on the older document.modelContext API register exactly as before.',
+      'Storefront pages make one database query fewer per view once setup is complete, the stripeTax flag is marked not implemented (checkout has always charged the built-in single rate, and still does), and docs/migration.md is now one guide for moving a WooCommerce shop.',
+    ],
+  },
+  {
     engine: 'v0.70.0',
     date: 'December 2026',
     title: 'Next.js 16.5.2, limits a script cannot reset, and WooCommerce imports that bring their images',
