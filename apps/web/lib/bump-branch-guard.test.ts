@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -288,15 +288,21 @@ describe('the push keeps to the commit the guard judged (BOT-BRANCH-RACE)', { ti
  * Actions runs it (`bash -eo pipefail`), against a fake `gh`. `pr view`
  * prints the comment bodies and then a long thread (1 MB), like a busy PR.
  */
-function sayStep(opts: { comments: string; viewFails?: boolean }): { status: number | null; posted: string } {
-  const start = WORKFLOW.indexOf('      - name: Say why the bot branch was left alone\n');
+/** A step's `run: |` block as the bash Actions runs, de-indented like YAML does. */
+function stepScript(name: string): string {
+  const start = WORKFLOW.indexOf(`      - name: ${name}\n`);
+  expect(start, `step "${name}"`).toBeGreaterThan(-1);
   const end = WORKFLOW.indexOf('\n      - ', start + 1);
   const stepText = WORKFLOW.slice(start, end);
   const body = stepText.slice(stepText.indexOf('        run: |\n') + '        run: |\n'.length);
-  const script = body
+  return body
     .split('\n')
     .map((l) => (l.startsWith('          ') ? l.slice(10) : l.trim()))
     .join('\n');
+}
+
+function sayStep(opts: { comments: string; viewFails?: boolean }): { status: number | null; posted: string } {
+  const script = stepScript('Say why the bot branch was left alone');
   const dir = tmp('cw-say-');
   const log = join(dir, 'posted.log');
   writeFileSync(log, '');
@@ -354,6 +360,41 @@ describe('"Say why the bot branch was left alone" step', { timeout: 30_000 }, ()
     const res = sayStep({ comments: '', viewFails: true });
     expect(res.status).not.toBe(0);
     expect(res.posted).toBe('');
+  });
+});
+
+/**
+ * APP-BUMP-SLUG: the "Add changeset" step slugged the tag with
+ * `echo "$LATEST" | tr -c …`, so echo's newline became a trailing '-' —
+ * app#494 and app#516 added `template-bump-v0-70-0-.md` / `-v0-71-0-.md`.
+ * Runs the step's own bash in a throwaway dir and reads the file it wrote.
+ */
+function changesetStep(latest: string): { status: number | null; files: string[]; body: string } {
+  const dir = tmp('cw-changeset-');
+  writeFileSync(join(dir, 'step.sh'), stepScript('Add changeset'));
+  const res = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', 'step.sh'], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, LATEST: latest, CURRENT: 'v0.0.1' },
+  });
+  const files = readdirSync(join(dir, '.changeset'));
+  const body = files.length === 1 ? readFileSync(join(dir, '.changeset', files[0]), 'utf8') : '';
+  return { status: res.status, files, body };
+}
+
+describe('"Add changeset" step', { timeout: 30_000 }, () => {
+  it.each([
+    ['v0.71.0', 'template-bump-v0-71-0.md'],
+    ['v1.2.3', 'template-bump-v1-2-3.md'],
+    ['v0.70.0-rc.1', 'template-bump-v0-70-0-rc-1.md'],
+    ['v1..2--3.', 'template-bump-v1-2-3.md'],
+  ])('names the file for %s without a stray or doubled hyphen', (latest, file) => {
+    const res = changesetStep(latest);
+    expect(res.status).toBe(0);
+    expect(res.files).toEqual([file]);
+    expect(res.body).toBe(
+      `---\n"create-cartwright": patch\n---\nBump default template ref to ${latest} (was v0.0.1).\n`,
+    );
   });
 });
 
