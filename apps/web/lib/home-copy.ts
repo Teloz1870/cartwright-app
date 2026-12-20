@@ -77,10 +77,10 @@ export const FRONT_DOOR =
  */
 export const SITE_COLD_RUN = {
   provenance:
-    'Measured cold run, 2026-12-13, GitHub-hosted ubuntu-latest, create-cartwright@2.9.23, engine v0.69.1 (0d8a81a), --profile=site --ref=v0.69.1 --yes --pm=pnpm — release scaffold gate run 49180644677',
+    'Measured cold run, 2026-12-19, GitHub-hosted ubuntu-latest, create-cartwright@2.9.24, engine v0.70.0 (2b6501d), --profile=site --ref=v0.70.0 --yes --pm=pnpm — release scaffold gate run 50481271799',
   scaffold: '~22 s',
-  build: '~17 s',
-  boot: '~2 s',
+  build: '~16 s',
+  boot: '~3 s',
   runtimeDependencies: 20,
   devDependencies: 17,
 } as const;
