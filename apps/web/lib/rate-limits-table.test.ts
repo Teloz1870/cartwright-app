@@ -10,8 +10,8 @@ import { join } from 'node:path';
  *
  * The engine is a separate repository and CI has no checkout of it, so the
  * values below are a transcript of engine v0.70.0 (commit 2b6501dc) and the fixes
- * on engine main since then (#933 aae06e32, #935 b119700e), with the file and line
- * each one comes from. When an engine release changes a limit,
+ * on engine main since then (#933 aae06e32, #935 b119700e, #936 024b207b), with the
+ * file and line each one comes from. When an engine release changes a limit,
  * change the row here and on the page together.
  */
 const PAGE = join(__dirname, '..', 'content/docs/features/api-rate-limiting.mdx');
@@ -136,8 +136,12 @@ const ENGINE_V0_70_0: Record<string, Row> = {
     size: '5 open at a time, each for up to 5 minutes',
     vercel: CONFIRM_OWNER, trusted: CONFIRM_OWNER, untrusted: CONFIRM_OWNER,
   },
-  // lib/rate-limit.ts:188-191; app/[locale]/checkout/actions.ts:88-98
-  'Placing an order (checkout)': {
+  // lib/rate-limit.ts:188-191; app/[locale]/checkout/actions.ts:88-98. Engine #936 (024b207b):
+  // orders.create checks the same placeOrderPerIpLimiter on ctx.ip before createOrder
+  // (lib/tools/customer.ts:649-660), and ctx.ip is auditClientIp, null without proxy trust, so
+  // the tool is not limited there either (app/api/assistant/chat/route.ts:144, :253-265;
+  // app/api/live/tool-dispatch/route.ts:107, :215-227).
+  'Placing an order (checkout, and `orders.create` in the storefront AI chat and the voice shop)': {
     size: '5 in a burst, then 1 every 2 minutes', vercel: IP, trusted: IP, untrusted: 'off',
   },
   // lib/cart-limits.ts:25; app/[locale]/cart/actions.ts:287
@@ -404,6 +408,22 @@ describe('the rate-limit page is one table of the engine limits', () => {
     expect(bullets[0]).toMatch(/\bcut off by Google when the voice token expires\b/);
     expect(bullets[0]).not.toMatch(/\bserver (?:ends|cuts|closes|stops|terminates)\b/);
     expect(bullets[0]).not.toMatch(/\bdoes not cut\b/);
+  });
+
+  it('says an order through the chat or the voice shop is refused before it takes stock', () => {
+    // Engine #936 (024b207b): orders.create returns { ok: false, code: "RATE_LIMITED" } with
+    // "Try again in N seconds" before createOrder (lib/tools/customer.ts:649-660, the code at :191),
+    // and both routes hand the tool result back to the model (app/api/assistant/chat/route.ts:253-290,
+    // app/api/live/tool-dispatch/route.ts:208-245).
+    const sees = lines.indexOf('### What a client sees over a limit');
+    const next = lines.findIndex((line, i) => i > sees && line.startsWith('## '));
+    const bullets = lines
+      .slice(sees, next)
+      .filter((line) => line.startsWith('- **An order through the storefront AI chat or the voice shop:**'));
+    expect(bullets).toHaveLength(1);
+    expect(bullets[0]).toContain('`orders.create`');
+    expect(bullets[0]).toContain('`RATE_LIMITED`');
+    expect(bullets[0]).toMatch(/\bbefore any stock is taken\b/);
   });
 
   it('does not promise self-hosted shops the limits without the proxy-trust variable', () => {
