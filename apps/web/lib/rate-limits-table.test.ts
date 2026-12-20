@@ -9,9 +9,9 @@ import { join } from 'node:path';
  * prose sections, each one a little less complete than the others.
  *
  * The engine is a separate repository and CI has no checkout of it, so the
- * values below are a transcript of engine v0.70.0 (commit 2b6501dc) and the fixes
- * on engine main since then (#933 aae06e32, #935 b119700e, #936 024b207b), with the
- * file and line each one comes from. When an engine release changes a limit,
+ * values below are a transcript of engine v0.71.0 (commit 0de55aee: v0.70.0 2b6501dc
+ * plus #933 aae06e32, #935 b119700e and #936 024b207b), with the file and line each
+ * one comes from. When an engine release changes a limit,
  * change the row here and on the page together.
  */
 const PAGE = join(__dirname, '..', 'content/docs/features/api-rate-limiting.mdx');
@@ -23,7 +23,7 @@ const IP = 'per client IP';
 const SHARED = 'one bucket for the whole shop';
 const CONFIRM_OWNER = 'per cart cookie in the storefront, per admin account in the admin';
 
-const ENGINE_V0_70_0: Record<string, Row> = {
+const ENGINE_V0_71_0: Record<string, Row> = {
   // proxy.ts:52-61 (slidingWindow), :78-80 (trustedClientIp), :366 + :409 (oauth / api buckets)
   'Global limiter: every `/api` path `proxy.ts` sees, and `/oauth/*` in a bucket of its own': {
     size: '20 requests per 10 seconds (sliding window)', vercel: IP, trusted: IP, untrusted: SHARED,
@@ -359,12 +359,12 @@ describe('the rate-limit page is one table of the engine limits', () => {
   });
 
   it('lists every engine limit, and nothing the engine does not have', () => {
-    expect(table.rows.map((r) => r[0]).sort()).toEqual(Object.keys(ENGINE_V0_70_0).sort());
+    expect(table.rows.map((r) => r[0]).sort()).toEqual(Object.keys(ENGINE_V0_71_0).sort());
   });
 
   it("gives each limit the engine's size and keying", () => {
     for (const [name, size, countedIn, vercel, trusted, untrusted] of table.rows) {
-      const engine = ENGINE_V0_70_0[name];
+      const engine = ENGINE_V0_71_0[name];
       const pinned = engine?.countedIn === undefined ? {} : { countedIn };
       expect({ name, size, ...pinned, vercel, trusted, untrusted }).toEqual({ name, ...engine });
     }
@@ -372,7 +372,7 @@ describe('the rate-limit page is one table of the engine limits', () => {
 
   it('names each size exactly as many times on the page as there are rows with it', () => {
     const rowsWith = new Map<string, number>();
-    for (const { size } of Object.values(ENGINE_V0_70_0)) {
+    for (const { size } of Object.values(ENGINE_V0_71_0)) {
       rowsWith.set(size, (rowsWith.get(size) ?? 0) + 1);
     }
     for (const [size, rows] of rowsWith) {
@@ -438,7 +438,30 @@ describe('the rate-limit page is one table of the engine limits', () => {
     const changedIn = lines.indexOf('## Changed in');
     expect(changedIn).toBeGreaterThan(table.end);
     const before = lines.slice(0, changedIn).join('\n');
-    expect(before.match(new RegExp(VERSION, 'g'))).toEqual(['v0.70.0']);
+    expect(before.match(new RegExp(VERSION, 'g'))).toEqual(['v0.71.0']);
     expect(page).not.toMatch(/release after/i);
+  });
+
+  it('dates the table to the newest release in "Changed in", and an unreleased entry only to fixes after it', () => {
+    // Engine v0.71.0 (0de55aee) shipped #933, #935 and #936, which this page had listed as
+    // "Unreleased, on the engine's main since v0.70.0" while create-cartwright already
+    // scaffolded v0.71.0. When a tag ships the fixes, the dating line and the entry move together.
+    const dating = lines.filter((line) => line.startsWith('The table describes engine '));
+    expect(dating).toHaveLength(1);
+    const dated = dating[0].match(FULL_VERSION);
+    expect(dated).toHaveLength(1);
+    const changedIn = lines.indexOf('## Changed in');
+    const next = lines.findIndex((line, i) => i > changedIn && line.startsWith('## '));
+    const labels = lines
+      .slice(changedIn, next === -1 ? undefined : next)
+      .filter((line) => line.startsWith('- **'))
+      .map((line) => /^- \*\*(.+?):\*\*/.exec(line)?.[1] ?? line);
+    const released = labels.filter((label) => /^v\d+\.\d+\.\d+$/.test(label));
+    expect(released.at(-1)).toBe(dated![0]);
+    const unreleased = labels.filter((label) => !released.includes(label));
+    for (const label of unreleased) {
+      expect(label).toBe(`Unreleased, on the engine's \`main\` since ${dated![0]}`);
+    }
+    expect(unreleased.length > 0).toBe(/engine's `main`/.test(dating[0]));
   });
 });
