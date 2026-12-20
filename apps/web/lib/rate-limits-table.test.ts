@@ -9,8 +9,9 @@ import { join } from 'node:path';
  * prose sections, each one a little less complete than the others.
  *
  * The engine is a separate repository and CI has no checkout of it, so the
- * values below are a transcript of engine v0.70.0 (commit 2b6501dc), with the
- * file and line each one comes from. When an engine release changes a limit,
+ * values below are a transcript of engine v0.70.0 (commit 2b6501dc) and the fixes
+ * on engine main since then (#933 aae06e32, #935 b119700e), with the file and line
+ * each one comes from. When an engine release changes a limit,
  * change the row here and on the page together.
  */
 const PAGE = join(__dirname, '..', 'content/docs/features/api-rate-limiting.mdx');
@@ -31,10 +32,14 @@ const ENGINE_V0_70_0: Record<string, Row> = {
   'Public agent API: anonymous calls to `/api/mcp` and to the public tools on `/api/v1/tools/<name>`': {
     size: '60 in a burst, then 1 per second', vercel: IP, trusted: IP, untrusted: SHARED,
   },
-  // lib/auth-attempt-rate-limit.ts:5, :8-11; app/api/v1/tools/[name]/route.ts:55-60
+  // lib/auth-attempt-rate-limit.ts:8, :11-14; app/api/v1/tools/[name]/route.ts:58, app/api/mcp/route.ts:423.
+  // Without a client address, a key whose lookup succeeded is remembered per server process
+  // (lib/auth-attempt-rate-limit.ts:32-33, :80-104, engine #935 b119700e) and draws from
+  // `apikey:<sha256>`; every other token draws from the shared "unknown" bucket.
   'Authentication attempts: API calls with an `Authorization` header, and anonymous REST calls to a tool outside the public list': {
     size: '120 in a burst, then 2 per second', vercel: IP, trusted: IP,
-    untrusted: 'one bucket for the whole shop (every API key at once)',
+    untrusted:
+      'one bucket for the whole shop, except that an API key that has authenticated once on that server instance gets a bucket of its own',
   },
   // lib/rate-limit.ts:165-168; app/api/inquiries/route.ts:189
   'Contact form message (`/api/inquiries`)': {
@@ -108,13 +113,15 @@ const ENGINE_V0_70_0: Record<string, Row> = {
     size: '3 in a burst, then 1 every 20 minutes', vercel: IP, trusted: IP, untrusted: SHARED,
   },
   // lib/voice/settings.ts:66, :120-121; app/admin/integrations/actions.ts:1069-1085 (1 to 60).
-  // The minutes go into the token's newSessionExpireTime (app/api/live/token/route.ts:127-130),
-  // which only bounds when a new session may start; expireTime is a fixed 60 s. The session is
-  // ended by the browser's countdown (components/voice/VoiceShopOverlay.tsx:132-138).
+  // Engine #933 (aae06e32): the minutes go into the token's expireTime, mint + minutes + one
+  // minute of grace, and newSessionExpireTime is the 60 s window to open the session
+  // (app/api/live/token/route.ts:127-130, :236-277). Google ends the session at expireTime; the
+  // browser's countdown, started at the connect, closes it first
+  // (components/voice/VoiceShopOverlay.tsx:132-142).
   'Voice shop minutes, per session': {
     size: '5 minutes per session by default, set in `/admin/integrations`',
     countedIn:
-      'not counted: the voice overlay closes the session when its countdown ends; the token only stops a new session starting after that time',
+      "the token's expiry: Google ends the session at most a minute after the configured minutes; the voice overlay's countdown closes it first",
     vercel: 'per voice session', trusted: 'per voice session', untrusted: 'per voice session',
   },
   // lib/voice/settings.ts:67, :122-123, :153-161, :257-266 (UTC date)
@@ -382,12 +389,11 @@ describe('the rate-limit page is one table of the engine limits', () => {
     expect(proseLines().filter((line) => spelled.test(line))).toEqual([]);
   });
 
-  it('says the voice overlay ends a voice session at its minutes, and the server does not', () => {
-    // Engine v0.70.0 (2b6501dc): the browser's countdown closes the session at zero
-    // (components/voice/VoiceShopOverlay.tsx:132-139). The server puts the minutes only
-    // in the token's newSessionExpireTime (app/api/live/token/route.ts:127-130), and
-    // app/api/live/session-end/route.ts:51 adds the minutes the browser reports to the
-    // daily count afterwards. No engine route closes a running session.
+  it('says the voice overlay ends a voice session at its minutes, and Google cuts one that ignores it', () => {
+    // Engine #933 (aae06e32): the browser's countdown closes the session at zero
+    // (components/voice/VoiceShopOverlay.tsx:132-142). The token's expireTime is the mint
+    // plus the minutes plus one minute of grace (app/api/live/token/route.ts:236-277), and
+    // Google ends the session then. No engine route closes a running session itself.
     const sees = lines.indexOf('### What a client sees over a limit');
     const next = lines.findIndex((line, i) => i > sees && line.startsWith('## '));
     const bullets = lines
@@ -395,8 +401,9 @@ describe('the rate-limit page is one table of the engine limits', () => {
       .filter((line) => line.startsWith("- **The voice shop's minutes per session:**"));
     expect(bullets).toHaveLength(1);
     expect(bullets[0]).toMatch(/\bthe voice overlay ends the session\b/);
-    expect(bullets[0]).toMatch(/\bthe server does not cut a session\b/);
+    expect(bullets[0]).toMatch(/\bcut off by Google when the voice token expires\b/);
     expect(bullets[0]).not.toMatch(/\bserver (?:ends|cuts|closes|stops|terminates)\b/);
+    expect(bullets[0]).not.toMatch(/\bdoes not cut\b/);
   });
 
   it('does not promise self-hosted shops the limits without the proxy-trust variable', () => {
