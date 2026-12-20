@@ -9,9 +9,9 @@ import { join } from 'node:path';
  * prose sections, each one a little less complete than the others.
  *
  * The engine is a separate repository and CI has no checkout of it, so the
- * values below are a transcript of engine v0.70.0 (commit 2b6501dc) and the fixes
- * on engine main since then (#936 024b207b), with the file and line each one
- * comes from. When an engine release changes a limit,
+ * values below are a transcript of engine v0.71.0 (commit 0de55aee: v0.70.0 2b6501dc
+ * plus #933 aae06e32, #935 b119700e and #936 024b207b), with the file and line each
+ * one comes from. When an engine release changes a limit,
  * change the row here and on the page together.
  */
 const PAGE = join(__dirname, '..', 'content/docs/features/api-rate-limiting.mdx');
@@ -23,7 +23,7 @@ const IP = 'per client IP';
 const SHARED = 'one bucket for the whole shop';
 const CONFIRM_OWNER = 'per cart cookie in the storefront, per admin account in the admin';
 
-const ENGINE_V0_70_0: Record<string, Row> = {
+const ENGINE_V0_71_0: Record<string, Row> = {
   // proxy.ts:52-61 (slidingWindow), :78-80 (trustedClientIp), :366 + :409 (oauth / api buckets)
   'Global limiter: every `/api` path `proxy.ts` sees, and `/oauth/*` in a bucket of its own': {
     size: '20 requests per 10 seconds (sliding window)', vercel: IP, trusted: IP, untrusted: SHARED,
@@ -32,10 +32,14 @@ const ENGINE_V0_70_0: Record<string, Row> = {
   'Public agent API: anonymous calls to `/api/mcp` and to the public tools on `/api/v1/tools/<name>`': {
     size: '60 in a burst, then 1 per second', vercel: IP, trusted: IP, untrusted: SHARED,
   },
-  // lib/auth-attempt-rate-limit.ts:5, :8-11; app/api/v1/tools/[name]/route.ts:55-60
+  // lib/auth-attempt-rate-limit.ts:8, :11-14; app/api/v1/tools/[name]/route.ts:58, app/api/mcp/route.ts:423.
+  // Without a client address, a key whose lookup succeeded is remembered per server process
+  // (lib/auth-attempt-rate-limit.ts:32-33, :80-104, engine #935 b119700e) and draws from
+  // `apikey:<sha256>`; every other token draws from the shared "unknown" bucket.
   'Authentication attempts: API calls with an `Authorization` header, and anonymous REST calls to a tool outside the public list': {
     size: '120 in a burst, then 2 per second', vercel: IP, trusted: IP,
-    untrusted: 'one bucket for the whole shop (every API key at once)',
+    untrusted:
+      'one bucket for the whole shop, except that an API key that has authenticated once on that server instance gets a bucket of its own',
   },
   // lib/rate-limit.ts:165-168; app/api/inquiries/route.ts:189
   'Contact form message (`/api/inquiries`)': {
@@ -109,13 +113,15 @@ const ENGINE_V0_70_0: Record<string, Row> = {
     size: '3 in a burst, then 1 every 20 minutes', vercel: IP, trusted: IP, untrusted: SHARED,
   },
   // lib/voice/settings.ts:66, :120-121; app/admin/integrations/actions.ts:1069-1085 (1 to 60).
-  // The minutes go into the token's newSessionExpireTime (app/api/live/token/route.ts:127-130),
-  // which only bounds when a new session may start; expireTime is a fixed 60 s. The session is
-  // ended by the browser's countdown (components/voice/VoiceShopOverlay.tsx:132-138).
+  // Engine #933 (aae06e32): the minutes go into the token's expireTime, mint + minutes + one
+  // minute of grace, and newSessionExpireTime is the 60 s window to open the session
+  // (app/api/live/token/route.ts:127-130, :236-277). Google ends the session at expireTime; the
+  // browser's countdown, started at the connect, closes it first
+  // (components/voice/VoiceShopOverlay.tsx:132-142).
   'Voice shop minutes, per session': {
     size: '5 minutes per session by default, set in `/admin/integrations`',
     countedIn:
-      'not counted: the voice overlay closes the session when its countdown ends; the token only stops a new session starting after that time',
+      "the token's expiry: Google ends the session at most a minute after the configured minutes; the voice overlay's countdown closes it first",
     vercel: 'per voice session', trusted: 'per voice session', untrusted: 'per voice session',
   },
   // lib/voice/settings.ts:67, :122-123, :153-161, :257-266 (UTC date)
@@ -353,12 +359,12 @@ describe('the rate-limit page is one table of the engine limits', () => {
   });
 
   it('lists every engine limit, and nothing the engine does not have', () => {
-    expect(table.rows.map((r) => r[0]).sort()).toEqual(Object.keys(ENGINE_V0_70_0).sort());
+    expect(table.rows.map((r) => r[0]).sort()).toEqual(Object.keys(ENGINE_V0_71_0).sort());
   });
 
   it("gives each limit the engine's size and keying", () => {
     for (const [name, size, countedIn, vercel, trusted, untrusted] of table.rows) {
-      const engine = ENGINE_V0_70_0[name];
+      const engine = ENGINE_V0_71_0[name];
       const pinned = engine?.countedIn === undefined ? {} : { countedIn };
       expect({ name, size, ...pinned, vercel, trusted, untrusted }).toEqual({ name, ...engine });
     }
@@ -366,7 +372,7 @@ describe('the rate-limit page is one table of the engine limits', () => {
 
   it('names each size exactly as many times on the page as there are rows with it', () => {
     const rowsWith = new Map<string, number>();
-    for (const { size } of Object.values(ENGINE_V0_70_0)) {
+    for (const { size } of Object.values(ENGINE_V0_71_0)) {
       rowsWith.set(size, (rowsWith.get(size) ?? 0) + 1);
     }
     for (const [size, rows] of rowsWith) {
@@ -387,12 +393,11 @@ describe('the rate-limit page is one table of the engine limits', () => {
     expect(proseLines().filter((line) => spelled.test(line))).toEqual([]);
   });
 
-  it('says the voice overlay ends a voice session at its minutes, and the server does not', () => {
-    // Engine v0.70.0 (2b6501dc): the browser's countdown closes the session at zero
-    // (components/voice/VoiceShopOverlay.tsx:132-139). The server puts the minutes only
-    // in the token's newSessionExpireTime (app/api/live/token/route.ts:127-130), and
-    // app/api/live/session-end/route.ts:51 adds the minutes the browser reports to the
-    // daily count afterwards. No engine route closes a running session.
+  it('says the voice overlay ends a voice session at its minutes, and Google cuts one that ignores it', () => {
+    // Engine #933 (aae06e32): the browser's countdown closes the session at zero
+    // (components/voice/VoiceShopOverlay.tsx:132-142). The token's expireTime is the mint
+    // plus the minutes plus one minute of grace (app/api/live/token/route.ts:236-277), and
+    // Google ends the session then. No engine route closes a running session itself.
     const sees = lines.indexOf('### What a client sees over a limit');
     const next = lines.findIndex((line, i) => i > sees && line.startsWith('## '));
     const bullets = lines
@@ -400,8 +405,9 @@ describe('the rate-limit page is one table of the engine limits', () => {
       .filter((line) => line.startsWith("- **The voice shop's minutes per session:**"));
     expect(bullets).toHaveLength(1);
     expect(bullets[0]).toMatch(/\bthe voice overlay ends the session\b/);
-    expect(bullets[0]).toMatch(/\bthe server does not cut a session\b/);
+    expect(bullets[0]).toMatch(/\bcut off by Google when the voice token expires\b/);
     expect(bullets[0]).not.toMatch(/\bserver (?:ends|cuts|closes|stops|terminates)\b/);
+    expect(bullets[0]).not.toMatch(/\bdoes not cut\b/);
   });
 
   it('says an order through the chat or the voice shop is refused before it takes stock', () => {
@@ -432,7 +438,30 @@ describe('the rate-limit page is one table of the engine limits', () => {
     const changedIn = lines.indexOf('## Changed in');
     expect(changedIn).toBeGreaterThan(table.end);
     const before = lines.slice(0, changedIn).join('\n');
-    expect(before.match(new RegExp(VERSION, 'g'))).toEqual(['v0.70.0']);
+    expect(before.match(new RegExp(VERSION, 'g'))).toEqual(['v0.71.0']);
     expect(page).not.toMatch(/release after/i);
+  });
+
+  it('dates the table to the newest release in "Changed in", and an unreleased entry only to fixes after it', () => {
+    // Engine v0.71.0 (0de55aee) shipped #933, #935 and #936, which this page had listed as
+    // "Unreleased, on the engine's main since v0.70.0" while create-cartwright already
+    // scaffolded v0.71.0. When a tag ships the fixes, the dating line and the entry move together.
+    const dating = lines.filter((line) => line.startsWith('The table describes engine '));
+    expect(dating).toHaveLength(1);
+    const dated = dating[0].match(FULL_VERSION);
+    expect(dated).toHaveLength(1);
+    const changedIn = lines.indexOf('## Changed in');
+    const next = lines.findIndex((line, i) => i > changedIn && line.startsWith('## '));
+    const labels = lines
+      .slice(changedIn, next === -1 ? undefined : next)
+      .filter((line) => line.startsWith('- **'))
+      .map((line) => /^- \*\*(.+?):\*\*/.exec(line)?.[1] ?? line);
+    const released = labels.filter((label) => /^v\d+\.\d+\.\d+$/.test(label));
+    expect(released.at(-1)).toBe(dated![0]);
+    const unreleased = labels.filter((label) => !released.includes(label));
+    for (const label of unreleased) {
+      expect(label).toBe(`Unreleased, on the engine's \`main\` since ${dated![0]}`);
+    }
+    expect(unreleased.length > 0).toBe(/engine's `main`/.test(dating[0]));
   });
 });

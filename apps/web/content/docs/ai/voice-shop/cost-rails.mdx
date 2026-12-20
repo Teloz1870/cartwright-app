@@ -9,7 +9,7 @@ Cartwright shipper 4 lag beskyttelse som default. Sluk dem kun hvis du har bevid
 
 ## 1. Per-session cap (5 min default)
 
-`voiceShopMaxMinutesPerSession`: Google's `newSessionExpireTime` lukker WSS-forbindelsen efter X minutter. Ingen browser-tricks kan forlænge den — token er pre-committet og kan ikke fornyes uden ny mint.
+`voiceShopMaxMinutesPerSession`: tokenets `expireTime` får Google til at lukke sessionen højst et minut efter X minutter (`newSessionExpireTime` er kun vinduet på 60 sekunder til at åbne den), og browserens nedtælling lukker den først. Ingen browser-tricks kan forlænge sessionen ud over `expireTime` — token er pre-committet og kan ikke fornyes uden ny mint.
 
 Anbefalinger:
 
