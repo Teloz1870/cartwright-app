@@ -69,7 +69,8 @@ function shellLines(mdx: string): string[] {
  * - outside quotes, `\` escapes the next character, which then starts no comment and no
  *   redirection. A `\` that ends a line right after an unescaped space or tab continues it;
  * - the separators `;`, `&&`, `||`, `|`, `|&` and a lone `&`, outside quotes. The `&` of a
- *   redirection (`2>&1`, `&>`, `<&`) and the `|` of `>|` are none;
+ *   redirection (`2>&1`, `<&`) and the `|` of `>|` are none. bash's `&>` is no redirection here:
+ *   its `&` cuts, as POSIX sh (dash) reads it, so the `>…` after it starts a command of its own;
  * - a `#` where a word starts (at the command's start, or after an unescaped space, tab, `;`,
  *   `&`, `|`, `<` or `>`), outside quotes and outside `$(…)`: a comment to the end of the line,
  *   whose `\` continues nothing.
@@ -215,7 +216,7 @@ function tokenize(lines: string[]): string[] | null {
           cut(f);
           continue;
         }
-        if (line[i + 1] === '>' || before === '>' || before === '<') {
+        if (before === '>' || before === '<') {
           f.cur += c;
           continue;
         }
@@ -277,20 +278,21 @@ function runbookEntry(ws: string[]): string | null {
 const CURL_FLAGS = 'sLI';
 const CURL_VALUE = ['-o', '-w', '-m', '-X', '-H', '-d'];
 /**
- * A redirection word (`2>&1`, `&>/dev/null`, `0<&-`, `>|x`); a bare operator takes the next word as its target.
+ * A redirection word (`2>&1`, `>/dev/null`, `0<&-`, `>|x`); a bare operator takes the next word as its target.
+ * No `&>`: tokenize() cuts at its `&`, as dash does, so it never reaches a word.
  * One digit at most: zsh passes `2130706433>x` to the command as an argument (bash refuses it).
  */
-const REDIRECTION = /^(?:[0-9]?(?:>>|>&|>\||<&|>|<)|&>>?)/;
+const REDIRECTION = /^[0-9]?(?:>>|>&|>\||<&|>|<)/;
 /** A redirection target the shell takes as typed: no quote, expansion, glob or fused operator (`>x>`, `>!`). */
 const PLAIN_TARGET = /^[\w./-]+$/;
 /**
  * An option value that stays ONE argument, as typed: quoted pieces and plain characters only. An unquoted
  * `$X`, `$()`, `{a,b}`, glob or `<`/`>` would split it, expand it or turn it into a redirection, and so move
- * a later word into a URL slot. `$#` and `$?` expand to a number. Inside "…" a `$` may only start `$NAME`
+ * a later word into a URL slot; so would an unquoted `$#` or `$?`, whose number `IFS=0` splits. Inside "…" a `$` may only start `$NAME`
  * (no `[` after it), `${NAME}`, a `$(…)` (words() sees `$()`), `$#` or `$?`: `"$@"` is no word when no
  * argument is set, zsh's `"$a[@]"` one per element, and zsh's `"$=X"` splits even inside the quotes.
  */
-const ONE_WORD = /^(?:'[^']*'|"(?:[^"\\$]|\\.|\$(?:[A-Za-z_]\w*(?![\w[])|\{[A-Za-z_]\w*\}|\(\)|[#?]))*"|[\w./:%@=,+-]|\$[#?])+$/;
+const ONE_WORD = /^(?:'[^']*'|"(?:[^"\\$]|\\.|\$(?:[A-Za-z_]\w*(?![\w[])|\{[A-Za-z_]\w*\}|\(\)|[#?]))*"|[\w./:%@=,+-])+$/;
 /** A URL whose whole origin is "$BASE" (or the deploy/poll "$URL"); a plain path may follow. */
 const BASE_URL = /^"\$(?:BASE|URL|\{BASE\}|\{URL\})(?:\/[\w./-]*)?"$/;
 
@@ -511,6 +513,13 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'a quoted zsh "$argv[@]" in an option value': fence('zsh', 'curl -s -H "$argv[@]" -d http://localhost:3001/ "$BASE/en"'),
       'a quoted zsh "$path[@]" in an option value': fence('zsh', 'curl -s -d "$path[@]" "$BASE/en"'),
       'a quoted zsh "$=X" in an option value': fence('zsh', 'X="x http://localhost:3001/"\ncurl -s -d "$=X" "$BASE/en"'),
+      // An unquoted $? or $# is split by IFS (R3): `IFS=0` turns a$?http://… into two arguments.
+      'an unquoted $? in an option value after IFS=0': fence('bash', 'IFS=0\ncurl -s -d a$?http://localhost:3001/ "$BASE/en"'),
+      'an unquoted $# in an option value after IFS=0': fence('bash', 'IFS=0\ncurl -s -d a$#http://localhost:3001/ "$BASE/en"'),
+      // POSIX sh (dash) reads `&>` as `&` then `>` (R3): the words after it are a second command.
+      '&> hides a second command from sh': fence('sh', 'echo hi &>/dev/null pnpm dev'),
+      '&> hides a second command from sh, a curl spelled cu?l': fence('sh', 'echo hi &>/dev/null /usr/bin/cu?l -s http://localhost:3001/'),
+      '&> before the URL': fence('bash', 'curl -s &>/dev/null "$BASE/en"'),
       'a curl with no URL': fence('bash', 'echo "$BASE" | xargs curl -s'),
       'a curl spelled c"ur"l in a text fence': fence('text', 'c"ur"l -s "$BASE/en"'),
       'a variable set for a curl in a text fence': fence('text', 'http_proxy=http://localhost:3001 curl -s "$BASE/en"'),
@@ -528,7 +537,7 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'a | inside double quotes': fence('bash', 'curl -s -H "X-Pick: a|b" "$BASE/api"'),
       'a # inside double quotes': fence('bash', 'curl -s -H "X-Note: a #b" "$BASE/api"'),
       '2>&1 before the URL': fence('bash', 'curl -s -o /dev/null 2>&1 "$BASE/en"'),
-      '&> before the URL': fence('bash', 'curl -s &>/dev/null "$BASE/en"'),
+      '>/dev/null 2>&1 before the URL': fence('bash', 'curl -s >/dev/null 2>&1 "$BASE/en"'),
       '<& before the URL': fence('bash', 'curl -s 0<&- "$BASE/en"'),
       '>| before the URL': fence('bash', 'curl -s >|/dev/null "$BASE/en"'),
       // A word starts after ; & | < > as well as after a space, so a `#` there starts a comment.
@@ -536,10 +545,10 @@ describe('agent runbooks start the dev server like the rules files', () => {
         'bash',
         'curl -s "$BASE/en";# curl -s http://localhost:3001/\ncurl -s "$BASE/en" &# curl -s http://localhost:3001/\ncurl -s "$BASE/en" |# curl -s http://localhost:3001/\ncat',
       ),
-      'a $# is no comment': fence('bash', 'curl -s -d n=$# "$BASE/api"'),
+      'a quoted $# in a value': fence('bash', 'curl -s -d "n=$#" "$BASE/api"'),
       // `$(…)`, in quotes or not: its quotes are its own, and the outer call keeps its "$BASE".
       'a $(…) with quotes inside "…"': fence('bash', `[ "$(curl -sL -o /dev/null -w '%{http_code}' "$URL")" = 200 ] && break`),
-      'a $(…) beside the URL': fence('bash', 'curl -s 2>&1 &>/dev/null 0<&- -d "$(cat body.json)" "$BASE/en"'),
+      'a $(…) beside the URL': fence('bash', 'curl -s 2>&1 >/dev/null 0<&- -d "$(cat body.json)" "$BASE/en"'),
       'a $(…) on a continued line': fence('bash', 'curl -s -X POST \\\n  "$BASE/api" -d "$(cat body.json)"'),
       'a # straight after ; behind a $(…) is a comment': fence('bash', 'X=$(cat x);# curl -s http://localhost:3001/'),
       // An argument that names a shell or a client runs nothing (the denylist flagged these).
@@ -601,6 +610,9 @@ describe('agent runbooks start the dev server like the rules files', () => {
   it('a command in the supported set is read as bash reads it', () => {
     // A quoted `;` does not cut, and each command inside a $(…) is read on its own.
     expect(commands(['curl -s "$BASE/api" -d "a;b" ${BASE}'])).toEqual({ cmds: ['curl -s "$BASE/api" -d "a;b" ${BASE}'], unsupported: [] });
+    // A `$#` starts no comment (its `#` is not where a word starts), and `&>` is cut at its `&`, as dash does.
+    expect(commands(['curl -s -d n=$# "$BASE/api"'])).toEqual({ cmds: ['curl -s -d n=$# "$BASE/api"'], unsupported: [] });
+    expect(commands(['echo hi &>/dev/null pnpm dev']).cmds).toEqual(['echo hi', '>/dev/null pnpm dev']);
     expect(commands(['X="$(curl -s "$URL"; echo a)" && curl -d "a;b" "$BASE/en"']).cmds).toEqual([
       'curl -s "$URL"',
       'echo a',
