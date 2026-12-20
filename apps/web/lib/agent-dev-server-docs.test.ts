@@ -276,15 +276,27 @@ function runbookEntry(ws: string[]): string | null {
 /** curl's options on the pages: the flag letters, and the options whose value is the next word. */
 const CURL_FLAGS = 'sLI';
 const CURL_VALUE = ['-o', '-w', '-m', '-X', '-H', '-d'];
-/** A redirection word (`2>&1`, `&>/dev/null`, `0<&-`, `>|x`); a bare operator takes the next word as its target. */
-const REDIRECTION = /^(?:\d*(?:>>|>&|>\||<&|>|<)|&>>?)/;
+/**
+ * A redirection word (`2>&1`, `&>/dev/null`, `0<&-`, `>|x`); a bare operator takes the next word as its target.
+ * One digit at most: zsh passes `2130706433>x` to the command as an argument (bash refuses it).
+ */
+const REDIRECTION = /^(?:[0-9]?(?:>>|>&|>\||<&|>|<)|&>>?)/;
+/** A redirection target the shell takes as typed: no quote, expansion, glob or fused operator (`>x>`, `>!`). */
+const PLAIN_TARGET = /^[\w./-]+$/;
+/**
+ * An option value that stays ONE argument, as typed: quoted pieces and plain characters only. An unquoted
+ * `$X`, `$()`, `{a,b}`, glob or `<`/`>` would split it, expand it or turn it into a redirection, and so move
+ * a later word into a URL slot. `$#` and `$?` expand to a number.
+ */
+const ONE_WORD = /^(?:'[^']*'|"(?:[^"\\]|\\.)*"|[\w./:%@=,+-]|\$[#?])+$/;
 /** A URL whose whole origin is "$BASE" (or the deploy/poll "$URL"); a plain path may follow. */
 const BASE_URL = /^"\$(?:BASE|URL|\{BASE\}|\{URL\})(?:\/[\w./-]*)?"$/;
 
 /**
  * Whether a simple command names an HTTP client (after quote removal) and is not a curl to "$BASE": its
  * name is `curl` as typed, after the keywords only, and every other word is a redirection, one of the
- * pages' curl options (its value included), or a BASE_URL, of which there is at least one. A "$BASE" in a
+ * pages' curl options (its value ONE_WORD, a redirection's target PLAIN_TARGET), or a BASE_URL, of which
+ * there is at least one. A "$BASE" in a
  * header, a data value or an output file clears nothing, and an option no page uses (a proxy, a config
  * file, zsh's `>!`) is refused rather than read.
  */
@@ -297,10 +309,10 @@ function strayCall(ws: string[]): boolean {
   for (let i = k + 1; i < ws.length; i++) {
     const op = REDIRECTION.exec(ws[i]);
     if (op) {
-      if (/^[!|&<>]/.test(ws[i].slice(op[0].length))) return true;
-      if (op[0] === ws[i]) i++;
+      const target = op[0] === ws[i] ? ws[++i] : ws[i].slice(op[0].length);
+      if (!PLAIN_TARGET.test(target ?? '')) return true;
     } else if (CURL_VALUE.includes(ws[i])) {
-      if (++i >= ws.length) return true;
+      if (!ONE_WORD.test(ws[++i] ?? '')) return true;
     } else if (BASE_URL.test(ws[i])) urls++;
     else if (!new RegExp(`^-[${CURL_FLAGS}]+$`).test(ws[i])) return true;
   }
@@ -477,6 +489,19 @@ describe('agent runbooks start the dev server like the rules files', () => {
       'a value-taking option with no value': fence('bash', 'curl -s "$BASE/en" -H'),
       "zsh's >! takes the next word as its target": fence('zsh', 'curl -s >! -H http://localhost:3001/ "$BASE/en"'),
       'an all-digit word before &> is an argument': fence('bash', 'curl -s 2130706433&>/dev/null "$BASE/en"'),
+      // A word the shell reads otherwise than the reader (R1): a redirection or an expansion in an option's
+      // value, or a `>` fused to a word, moves the next word into a URL slot; zsh reads only one digit as a fd.
+      'a redirection in an option value slot': fence('bash', 'curl -s -H 2>&1 -H http://localhost:3001/ "$BASE/en"'),
+      'a bare redirection in an option value slot': fence('bash', 'curl -s -H >/dev/null -H http://localhost:3001/ "$BASE/en"'),
+      'a > fused to the end of a redirection target': fence('bash', 'curl -s >/dev/null> -H http://localhost:3001/ "$BASE/en"'),
+      'a > fused to the end of an option value': fence('bash', 'curl -s -H x> -H http://localhost:3001/ "$BASE/en"'),
+      'brace expansion in an option value': fence('bash', 'curl -s -d {a,http://localhost:3001/} "$BASE/en"'),
+      'an unquoted variable in an option value': fence('bash', 'A="x http://localhost:3001/"\ncurl -s -d $A "$BASE/en"'),
+      'an unquoted $(…) in an option value': fence('bash', 'curl -s -d $(echo x http://localhost:3001/) "$BASE/en"'),
+      'a glob in an option value': fence('bash', 'curl -s -d * "$BASE/en"'),
+      'an unquoted variable as a redirection target': fence('bash', 'curl -s >$A "$BASE/en"'),
+      'a multi-digit number before > is an argument in zsh': fence('zsh', 'curl -s 2130706433>/dev/null "$BASE/en"'),
+      'a bare redirection with no target': fence('bash', 'curl -s "$BASE/en" >'),
       'a curl with no URL': fence('bash', 'echo "$BASE" | xargs curl -s'),
       'a curl spelled c"ur"l in a text fence': fence('text', 'c"ur"l -s "$BASE/en"'),
       'a variable set for a curl in a text fence': fence('text', 'http_proxy=http://localhost:3001 curl -s "$BASE/en"'),
