@@ -66,7 +66,7 @@ overrides:
   "nanoid@3": "^3.3.18"
   "js-yaml@4": "^4.3.2"
   "js-yaml@3": "^3.15.2"
-  vite: "^8.3.3"
+  vite: "^8.3.7"
   # 2026-10-08 (APP-CURRENCY-1, security half): the critical and the three
   # highs in `pnpm audit --prod`. proxy-addr GHSA-jqcg-44mw-7w3h (critical,
   # express under the MCP SDK — this site never runs express); sharp
@@ -130,3 +130,10 @@ overrides:
   # which only mermaid 12 (a major) asks for.
   "cross-spawn@>=7.0.0 <7.1.1": "^7.1.1"
   "ws@>=8.0.0 <8.23.0": "^8.23.0"
+  # 2026-12-22 (APP-VITE-RCE): vite GHSA-p4f5-76q4-ffq7 (critical, 8.3.0 to 8.3.6), remote code
+  # execution through a dev server exposed to the network. The floor above moves from ^8.3.3 to
+  # ^8.3.7. Nothing on the deployed site runs vite: it is under fumadocs-mdx and vitest, on a
+  # developer's machine and in CI.
+  # Still open on purpose: parse5 GHSA-wp8c-jm64-5g84 (high), 7.x under fumadocs-ui > rehype-raw >
+  # hast-util-raw. Its fix is 8.1.1, which hast-util-raw 9.1.0 (`parse5: ^7`) does not ask for. It
+  # renders the docs search dialog's results, which are this site's own pages.
