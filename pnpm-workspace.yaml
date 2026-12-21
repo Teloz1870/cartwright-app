@@ -134,6 +134,8 @@ overrides:
   # execution through a dev server exposed to the network. The floor above moves from ^8.3.3 to
   # ^8.3.7. Nothing on the deployed site runs vite: it is under fumadocs-mdx and vitest, on a
   # developer's machine and in CI.
-  # Still open on purpose: parse5 GHSA-wp8c-jm64-5g84 (high), 7.x under fumadocs-ui > rehype-raw >
-  # hast-util-raw. Its fix is 8.1.1, which hast-util-raw 9.1.0 (`parse5: ^7`) does not ask for. It
-  # renders the docs search dialog's results, which are this site's own pages.
+  # parse5 GHSA-wp8c-jm64-5g84 (high, 7.0.0 to 8.1.0; fixed only in 8.1.1) sits under fumadocs-ui >
+  # rehype-raw > hast-util-raw, which renders the docs search dialog's results in the visitor's
+  # browser. hast-util-raw 9.2.2 is the first that asks for parse5 ^8.1.0, inside rehype-raw's ^9.0.0.
+  "hast-util-raw@>=9.0.0 <9.2.2": "^9.2.2"
+  "parse5@>=8.0.0 <8.1.1": "^8.1.1"
