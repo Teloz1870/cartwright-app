@@ -61,10 +61,25 @@ describe('the docs search', () => {
     }
   });
 
-  it('wants every word in the same passage', async () => {
-    expect(await (await get('?query=stripe%20test')).json()).not.toEqual([]);
-    // One word from each page: neither page answers the question.
-    expect(await (await get('?query=stripe%20scaffold')).json()).toEqual([]);
+  it('prefers passages with every word', async () => {
+    const both = createDocsSearchHandler(
+      loader({
+        baseUrl: '/docs',
+        source: {
+          files: [
+            page('gdpr.mdx', 'Privacy', 'Stripe keeps payment data.'),
+            page('checkout.mdx', 'Checkout', 'Point the Stripe webhook at your shop.'),
+          ],
+        },
+      }),
+    );
+    const res = await both(new Request('https://cartwright.app/api/search?query=stripe%20webhook'));
+    expect((await res.json()).map((h: { url: string }) => h.url)).toEqual(['/docs/checkout', '/docs/checkout#first-steps']);
+  });
+
+  it('falls back to any word when the words are split between title and text', async () => {
+    const hits = await (await get('?query=payments%20stripe')).json();
+    expect(hits.map((h: { url: string }) => h.url)).toContain('/docs/payments#first-steps');
   });
 
   it('caps the rows, whatever the word', async () => {
@@ -72,8 +87,11 @@ describe('the docs search', () => {
       page(`p${i}.mdx`, `Shop ${i}`, 'Every page says shop.'),
     );
     const search = createDocsSearchHandler(loader({ baseUrl: '/docs', source: { files } }));
-    const res = await search(new Request('https://cartwright.app/api/search?query=shop'));
-    expect(await res.json()).toHaveLength(MAX_SEARCH_ROWS);
+    // The second query has no passage with every word, so it takes the fallback.
+    for (const query of ['shop', 'shop%20zzzunknown']) {
+      const res = await search(new Request(`https://cartwright.app/api/search?query=${query}`));
+      expect(await res.json(), query).toHaveLength(MAX_SEARCH_ROWS);
+    }
   });
 
   it('ignores parameters the box does not send', async () => {

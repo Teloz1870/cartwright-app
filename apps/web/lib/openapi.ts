@@ -158,7 +158,7 @@ export const OPENAPI_DOCUMENT: OpenApiDocument = {
           'The documents the docs search is built from: URL, title, description and structured text for every page, so you can index or query the documentation locally instead of crawling it. To search without downloading it, use `/api/search`.',
         responses: {
           '200': {
-            description: 'The search index.',
+            description: 'One object per page.',
             content: { 'application/json': { schema: { type: 'object' } } },
           },
         },
@@ -170,7 +170,7 @@ export const OPENAPI_DOCUMENT: OpenApiDocument = {
         tags: ['Discovery'],
         summary: 'Full-text search over the documentation',
         description:
-          'The search behind the docs search box. Returns pages and the headings and passages that matched in them, at most 60 rows. Every word has to occur in the same passage. An empty or missing `query` returns an empty array.',
+          'The search behind the docs search box. Returns pages and the headings and passages that matched in them, at most 60 rows. Passages with every word win; if there are none, any word counts. An empty or missing `query` returns an empty array.',
         parameters: [
           {
             name: 'query',
