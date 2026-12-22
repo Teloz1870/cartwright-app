@@ -153,13 +153,54 @@ export const OPENAPI_DOCUMENT: OpenApiDocument = {
       get: {
         operationId: 'getSearchIndex',
         tags: ['Discovery'],
-        summary: 'Pre-built documentation search index',
+        summary: 'Every documentation page as one JSON array',
         description:
-          'The Orama search index behind the docs search box, exported as JSON so you can query the documentation locally instead of crawling it.',
+          'The documents the docs search is built from: URL, title, description and structured text for every page, so you can index or query the documentation locally instead of crawling it. To search without downloading it, use `/api/search`.',
         responses: {
           '200': {
             description: 'The search index.',
             content: { 'application/json': { schema: { type: 'object' } } },
+          },
+        },
+      },
+    },
+    '/api/search': {
+      get: {
+        operationId: 'searchDocumentation',
+        tags: ['Discovery'],
+        summary: 'Full-text search over the documentation',
+        description:
+          'The search behind the docs search box. Returns pages and the headings and passages that matched in them, at most 60 rows. Every word has to occur in the same passage. An empty or missing `query` returns an empty array.',
+        parameters: [
+          {
+            name: 'query',
+            in: 'query',
+            required: false,
+            description: 'What to look for, in plain words. Only the first 200 characters are used.',
+            schema: { type: 'string' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'The matches; an empty array when nothing matched.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    required: ['id', 'type', 'url', 'content'],
+                    properties: {
+                      id: { type: 'string' },
+                      type: { type: 'string', enum: ['page', 'heading', 'text'] },
+                      url: { type: 'string', description: 'Path on this origin, with a fragment for a heading or passage.' },
+                      content: { type: 'string', description: 'Markdown, with the matched words wrapped in `<mark>`.' },
+                      breadcrumbs: { type: 'array', items: { type: 'string' } },
+                    },
+                  },
+                },
+              },
+            },
           },
         },
       },
