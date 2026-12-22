@@ -159,7 +159,7 @@ export const OPENAPI_DOCUMENT: OpenApiDocument = {
         responses: {
           '200': {
             description: 'One object per page.',
-            content: { 'application/json': { schema: { type: 'object' } } },
+            content: { 'application/json': { schema: { type: 'array', items: { type: 'object' } } } },
           },
         },
       },
@@ -170,7 +170,7 @@ export const OPENAPI_DOCUMENT: OpenApiDocument = {
         tags: ['Discovery'],
         summary: 'Full-text search over the documentation',
         description:
-          'The search behind the docs search box. Returns pages and the headings and passages that matched in them, at most 60 rows. Passages with every word win; if there are none, any word counts. An empty or missing `query` returns an empty array.',
+          'The search behind the docs search box. Returns pages and the headings and passages that matched in them, at most 60 rows. A page matches on any of the words; pages with the most of them in one passage come first. An empty or missing `query` returns an empty array.',
         parameters: [
           {
             name: 'query',
@@ -194,7 +194,7 @@ export const OPENAPI_DOCUMENT: OpenApiDocument = {
                       id: { type: 'string' },
                       type: { type: 'string', enum: ['page', 'heading', 'text'] },
                       url: { type: 'string', description: 'Path on this origin, with a fragment for a heading or passage.' },
-                      content: { type: 'string', description: 'Markdown, with the matched words wrapped in `<mark>`.' },
+                      content: { type: 'string', description: 'Markdown. Matched words are wrapped in `<mark>`, except inside code.' },
                       breadcrumbs: { type: 'array', items: { type: 'string' } },
                     },
                   },

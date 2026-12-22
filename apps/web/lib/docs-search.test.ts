@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { loader } from 'fumadocs-core/source';
 import { fetchClient } from 'fumadocs-core/search/client/fetch';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createDocsSearchHandler, MAX_SEARCH_QUERY, MAX_SEARCH_ROWS } from './docs-search';
+import { createDocsSearchHandler, MAX_SEARCH_QUERY, MAX_SEARCH_ROWS, rankRows } from './docs-search';
+import { OPENAPI_DOCUMENT } from './openapi';
 import { routeExists } from './route-exists';
 
 /**
@@ -37,6 +38,28 @@ const GET = createDocsSearchHandler(
   }),
 );
 
+/** The page order for a query, over pages given as [slug, title, ...passages]. */
+async function order(query: string, ...pages: [string, string, ...string[]][]) {
+  const search = createDocsSearchHandler(
+    loader({
+      baseUrl: '/docs',
+      source: {
+        files: pages.map(([slug, title, ...passages]) => {
+          const file = page(`${slug}.mdx`, title, '');
+          file.data.description = 'About.';
+          file.data.structuredData.contents = passages.map((content) => ({ heading: 'first-steps', content }));
+          return file;
+        }),
+      },
+    }),
+  );
+  const res = await search(
+    new Request(`https://cartwright.app/api/search?query=${encodeURIComponent(query)}`),
+  );
+  const rows: { type: string; url: string; content: string }[] = await res.json();
+  return { rows, pages: rows.filter((r) => r.type === 'page').map((r) => r.url.slice('/docs/'.length)) };
+}
+
 const get = (search: string) => GET(new Request(`https://cartwright.app/api/search${search}`));
 
 afterEach(() => vi.unstubAllGlobals());
@@ -61,25 +84,55 @@ describe('the docs search', () => {
     }
   });
 
-  it('prefers passages with every word', async () => {
-    const both = createDocsSearchHandler(
-      loader({
-        baseUrl: '/docs',
-        source: {
-          files: [
-            page('gdpr.mdx', 'Privacy', 'Stripe keeps payment data.'),
-            page('checkout.mdx', 'Checkout', 'Point the Stripe webhook at your shop.'),
-          ],
-        },
-      }),
-    );
-    const res = await both(new Request('https://cartwright.app/api/search?query=stripe%20webhook'));
-    expect((await res.json()).map((h: { url: string }) => h.url)).toEqual(['/docs/checkout', '/docs/checkout#first-steps']);
+  it('puts the page with every word in one passage first', async () => {
+    // Orama's own every-word filter drops this passage: "webhook" also matches "Webhooks".
+    const both: [string, string, string] = ['b', 'Checkout', 'Register the Stripe webhook. Webhooks are retried.'];
+    expect((await order('stripe webhook', ['a', 'Privacy', 'Stripe, stripe, stripe.'], both)).pages).toEqual(['b', 'a']);
+    expect((await order('stripe webhook', both, ['a', 'Privacy', 'Stripe, stripe, stripe.'])).pages).toEqual(['b', 'a']);
   });
 
-  it('falls back to any word when the words are split between title and text', async () => {
-    const hits = await (await get('?query=payments%20stripe')).json();
-    expect(hits.map((h: { url: string }) => h.url)).toContain('/docs/payments#first-steps');
+  it('does not take two forms of one word for two words', async () => {
+    // … and the same filter returned only the first page here, for "plugin" + "plugins".
+    const { pages } = await order(
+      'install plugin',
+      ['one', 'Extras', 'A plugin sits among plugins.'],
+      ['two', 'Setup', 'Install it, then add a plugin.'],
+    );
+    expect(pages).toEqual(['two', 'one']);
+  });
+
+  it('ranks by one passage, then the title, then the whole page, then the index', () => {
+    // Handmade rows in the worst order, so the index cannot get it right by luck.
+    const rows = (id: string, title: string, ...passages: string[]) => [
+      { id, type: 'page' as const, url: `/docs/${id}`, content: title },
+      ...passages.map((content, i) => ({ id: `${id}-${i}`, type: 'text' as const, url: `/docs/${id}#${i}`, content })),
+    ];
+    const ranked = rankRows(
+      [
+        ...rows('one-word', 'Other', 'a <mark>voice</mark>'),
+        ...rows('one-word-later', 'Other', 'a <mark>voice</mark>'),
+        ...rows('split', 'Other', 'a <mark>voice</mark>', 'a <mark>refund</mark>'),
+        ...rows('title', '<mark>Voice</mark>', 'a <mark>voice</mark>'),
+        ...rows('passage', 'Other', 'a <mark>voice</mark>', 'a <mark>voice</mark> <mark>refund</mark>s'),
+      ],
+      'Voice refund',
+    );
+    expect(ranked.filter((r) => r.type === 'page').map((r) => r.id)).toEqual([
+      'passage',
+      'title',
+      'split',
+      'one-word',
+      'one-word-later',
+    ]);
+    expect(ranked[1].id).toBe('passage-1');
+  });
+
+  it('shows the best eight passages of a page, wherever they are', async () => {
+    const filler = Array.from({ length: 12 }, () => ['Stripe.', 'Webhook.']).flat();
+    const long = `${'Long text. '.repeat(400)} Stripe webhook.`;
+    const { rows } = await order('stripe webhook', ['a', 'Checkout', ...filler, long]);
+    expect(rows).toHaveLength(1 + 8);
+    expect(rows[1].content.startsWith('Long text.')).toBe(true);
   });
 
   it('caps the rows, whatever the word', async () => {
@@ -87,7 +140,6 @@ describe('the docs search', () => {
       page(`p${i}.mdx`, `Shop ${i}`, 'Every page says shop.'),
     );
     const search = createDocsSearchHandler(loader({ baseUrl: '/docs', source: { files } }));
-    // The second query has no passage with every word, so it takes the fallback.
     for (const query of ['shop', 'shop%20zzzunknown']) {
       const res = await search(new Request(`https://cartwright.app/api/search?query=${query}`));
       expect(await res.json(), query).toHaveLength(MAX_SEARCH_ROWS);
@@ -106,6 +158,24 @@ describe('the docs search', () => {
   it('reads only the first characters of an oversized query', async () => {
     const hits = await (await get(`?query=stripe${'%20'.repeat(MAX_SEARCH_QUERY)}scaffold`)).json();
     expect(hits.map((h: { url: string }) => h.url)).toEqual(['/docs/payments', '/docs/payments#first-steps']);
+  });
+
+  it('keeps the bounds it publishes', async () => {
+    expect([MAX_SEARCH_QUERY, MAX_SEARCH_ROWS]).toEqual([200, 60]);
+    const op = JSON.stringify((OPENAPI_DOCUMENT.paths as Record<string, unknown>)['/api/search']);
+    expect(op).toContain('first 200 characters');
+    expect(op).toContain('at most 60 rows');
+    expect((await get('?query=stripe')).headers.get('cache-control')).toBe('public, max-age=0, s-maxage=86400');
+  });
+
+  it('is mounted on GET, over the docs source', async () => {
+    vi.doMock('@/lib/source', () => ({
+      source: loader({ baseUrl: '/docs', source: { files: [page('a.mdx', 'Mounted', 'Text.')] } }),
+    }));
+    const route = await import('@/app/api/search/route');
+    const res = await route.GET(new Request('https://cartwright.app/api/search?query=mounted'));
+    expect((await res.json())[0].url).toBe('/docs/a');
+    expect(Object.keys(route)).toEqual(['GET']);
   });
 
   it('is the endpoint the search box calls', () => {
