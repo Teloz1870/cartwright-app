@@ -193,8 +193,8 @@ export const OPENAPI_DOCUMENT: OpenApiDocument = {
                     properties: {
                       id: { type: 'string' },
                       type: { type: 'string', enum: ['page', 'heading', 'text'] },
-                      url: { type: 'string', description: 'Path on this origin, with a fragment for a heading or passage.' },
-                      content: { type: 'string', description: 'Markdown. Matched words are wrapped in `<mark>`, except inside code.' },
+                      url: { type: 'string', description: 'Path on this origin, with a fragment when the row sits under a heading.' },
+                      content: { type: 'string', description: 'Markdown. Matched words are usually wrapped in `<mark>`; not inside code, nor when the query has punctuation next to the word.' },
                       breadcrumbs: { type: 'array', items: { type: 'string' } },
                     },
                   },

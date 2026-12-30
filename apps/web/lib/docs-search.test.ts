@@ -135,6 +135,19 @@ describe('the docs search', () => {
     expect(rows[1].content.startsWith('Long text.')).toBe(true);
   });
 
+  it('ranks before it cuts, so the best page is found however far down the index put it', async () => {
+    const loud = Array.from({ length: 2 * MAX_SEARCH_ROWS }, (_, i): [string, string, string] => {
+      const word = i % 2 ? 'Stripe' : 'Webhook';
+      return [`loud-${i}`, word, `${word} ${word} ${word}.`];
+    });
+    const { pages } = await order('stripe webhook', ...loud, [
+      'answer',
+      'Checkout',
+      `${'Long text. '.repeat(400)} Stripe webhook.`,
+    ]);
+    expect(pages[0]).toBe('answer');
+  });
+
   it('caps the rows, whatever the word', async () => {
     const files = Array.from({ length: MAX_SEARCH_ROWS }, (_, i) =>
       page(`p${i}.mdx`, `Shop ${i}`, 'Every page says shop.'),
