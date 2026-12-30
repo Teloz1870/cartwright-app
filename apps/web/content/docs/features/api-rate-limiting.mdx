@@ -21,7 +21,7 @@ On Vercel the limits work without any setup, except the global limiter in `proxy
 
 ## Every limit
 
-The table describes engine v0.71.0; what each release changed is under [Changed in](#changed-in). It lists every limit on how often or how much a client can use the shop; it leaves out caps on the size of a single upload or form field. "Burst" is a bucket that starts full and refills at the rate after it. The last three columns say what one bucket is keyed on in each setup ([Who counts as one client](#who-counts-as-one-client)); "off" means the limit does not run there.
+The table describes engine v0.72.0; what each release changed is under [Changed in](#changed-in). It lists every limit on how often or how much a client can use the shop; it leaves out caps on the size of a single upload or form field. "Burst" is a bucket that starts full and refills at the rate after it. The last three columns say what one bucket is keyed on in each setup ([Who counts as one client](#who-counts-as-one-client)); "off" means the limit does not run there.
 
 | Limit | Size | Counted in | On Vercel | Self-hosted with `CARTWRIGHT_TRUST_PROXY_IP_HEADERS` | Self-hosted without it |
 |---|---|---|---|---|---|
@@ -42,7 +42,7 @@ The table describes engine v0.71.0; what each release changed is under [Changed 
 | Storefront AI chat, per conversation | 10 in a burst, then 1 every 6 seconds | memory | per cart cookie | per cart cookie | per cart cookie |
 | Storefront AI chat, messages sent to the model | 1000 per UTC day by default, set with `CARTWRIGHT_CHAT_DAILY_LIMIT` | database (the AI usage record) | whole shop | whole shop | whole shop |
 | Tool calls the storefront AI chat makes for one message | 20 per message | memory | per message | per message | per message |
-| Customer lookups the storefront AI chat makes (`customer.lookup_by_email`, `customer.lookup_by_phone`) | 5 per chat session | memory | per chat session | per chat session | per chat session |
+| Customer lookups by an API key (`customer.lookup_by_email`, `customer.lookup_by_phone`) | 5 per API key, until the server instance restarts | memory | per API key | per API key | per API key |
 | Voice shop session start (`/api/live/token`) | 3 in a burst, then 1 every 20 minutes | memory | per client IP | per client IP | one bucket for the whole shop |
 | Voice shop minutes, per session | 5 minutes per session by default, set in `/admin/integrations` | the token's expiry: Google ends the session at most a minute after the configured minutes; the voice overlay's countdown closes it first | per voice session | per voice session | per voice session |
 | Voice shop minutes, per day | 60 minutes per UTC day by default, set in `/admin/integrations` | database | whole shop | whole shop | whole shop |
@@ -102,13 +102,14 @@ Each limit lives in the engine, in the file below; change the value there.
 - **Generations with v0:** `DAILY_MESSAGE_LIMIT` in `lib/v0/client.ts`.
 - **Review submission:** `plugins/reviews/api/submit.ts`.
 - **The cart line:** `MAX_CART_LINE_QUANTITY` in `lib/cart-limits.ts`.
-- **The chat's customer lookups:** `MAX_LOOKUPS_PER_SESSION` in `lib/tools/customer.ts`.
+- **Customer lookups:** `MAX_LOOKUPS_PER_SESSION` in `lib/tools/customer.ts`.
 - **Every other row:** its `createRateLimiter(…)` in `lib/rate-limit.ts`.
 
 ## Who counts as one client
 
 Every row keyed "per client IP" uses the same client address, resolved by `lib/trusted-client-ip.ts`:
 
+- **One IPv6 connection is one client.** The limits count an IPv6 address by its network prefix, the block one connection is handed, so visitors who share a connection share a bucket. Audit and consent rows still store the full address.
 - **On Vercel** (`VERCEL=1`), it reads `X-Vercel-Forwarded-For`, or `X-Forwarded-For` when that is missing. Vercel overwrites these headers as requests come in, so there is nothing to configure.
 - **Self-hosted**, it reads `X-Forwarded-For` (or `X-Real-IP` when that is missing) only when `CARTWRIGHT_TRUST_PROXY_IP_HEADERS` is `true` or `1`. Surrounding whitespace is trimmed and case is ignored, so `TRUE` counts too; any other value, such as `yes` or `on`, does nothing — the variable then counts as unset.
 - **Set it only behind a reverse proxy that overwrites `X-Forwarded-For`.** The first address in the header is the one used, and only if it is a valid IPv4 or IPv6 address; anything else counts as the unknown client. A proxy that appends to the header leaves whatever the client sent at the front, and a client that reaches the server directly writes the header itself — either way, a client could pick a fresh bucket with every request.
@@ -126,3 +127,4 @@ A self-hosted server running in production (`NODE_ENV=production`, so not `pnpm 
 - **v0.69.1:** password sign-in's per-client limit keys on the trusted client address and is off without proxy trust; before, it read the forwarding headers as the request sent them.
 - **v0.70.0:** the storefront AI chat got its per-client limit and its daily cap; before, its only limit was keyed on the cart cookie, which the client sends itself. Placing an order got its per-client limit and the cart line its ceiling; before, one client could reserve a product's whole stock until the nightly reconcile gave unpaid orders back. Without proxy trust, password reset's per-client limit is off; before, it was one shared bucket, and once that was empty no customer got a reset mail while the page still said it was sent. Review submission and the voice shop's session start key on the trusted client address (review submission per product without proxy trust), and the warning line names the shared, per-account-only and bot-check-only limits.
 - **v0.71.0:** the voice token's expiry ends a voice session at most a minute after its configured minutes; before, the token's two expiry times were swapped, so Google ended every voice session about a minute after it started. Self-hosted without proxy trust, an API key that has authenticated on that server instance gets an authentication-attempt bucket of its own, so a flood of made-up keys no longer pushes the shop's own agents into `429`; made-up keys still share one bucket, and a key's first call can still meet it. An order placed with `orders.create` from the storefront AI chat or the voice shop draws on the same per-client bucket as the checkout form; before, those orders were not counted, so a client the form had refused could go on placing unpaid orders through the chat.
+- **v0.72.0:** an IPv6 client is counted by its network prefix, the block one connection is handed; before, every address had its own bucket, so one connection could change address and start over. The customer-lookup limit is counted per API key; before, all keys shared one.
