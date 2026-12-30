@@ -40,7 +40,7 @@ Strategies: `null` (nullable), `redact` → `[slettet]`, `hash` (salted email ha
 `brand.policies.processors` is shown read-only at `/admin/processors` — purpose, shared data, and DPA status per processor. Fork shops tailor it.
 
 <Callout type="info">
-External data (Stripe customer, OAuth tokens at the provider) must be deleted at each processor — erasure here only removes local references/PII. The email `hash` strategy salts with `AUTH_SECRET`, so history can still be de-duped without revealing the address. From v0.72.0 the erasure's own log row holds that hash too, not the address; rows logged before keep what they had.
+External data (Stripe customer, OAuth tokens at the provider) must be deleted at each processor — erasure here only removes local references/PII. The email `hash` strategy salts with `AUTH_SECRET`, so history can still be de-duped without revealing the address. From v0.72.0 the erasure's own request row and audit row hold that hash too, not the address; rows logged before v0.72.0 still hold the customer's email address.
 </Callout>
 
 <Cards>

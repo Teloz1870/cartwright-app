@@ -105,7 +105,7 @@ const ENGINE_V0_72_0: Record<string, Row> = {
   },
   // lib/tools/customer.ts: bumpLookupCount(ctx.actor); the storefront chat has not had these tools since CW-2026-013
   'Customer lookups by an API key (`customer.lookup_by_email`, `customer.lookup_by_phone`)': {
-    size: '5 per API key, until the server instance restarts',
+    size: '5 per API key for both tools together, until the server instance restarts',
     vercel: 'per API key', trusted: 'per API key', untrusted: 'per API key',
   },
   // lib/rate-limit.ts:229-232; app/api/live/token/route.ts:50, :86
