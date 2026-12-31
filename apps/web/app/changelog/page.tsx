@@ -38,6 +38,28 @@ type Release = {
 // FALLBACK_ENGINE_VERSION (lib/engine.ts), which the template-bump PR moves.
 const RELEASES: Release[] = [
   {
+    engine: 'v0.72.0',
+    date: 'December 2026',
+    title: 'One connection, one rate limit, and a payment key that fails out loud',
+    description: (
+      <>
+        A fix and security release — <strong>upgrade</strong>. One IPv6 connection no longer gets a fresh rate limit
+        for every address it holds (CW-2026-024, low), and the HTML sanitizer&rsquo;s parser is raised past an upstream
+        advisory that a visitor cannot reach (CW-2026-025, high upstream). A saved Stripe key that cannot be decrypted
+        now stops payments instead of quietly charging with another key: read Upgrading in the engine changelog before
+        you deploy. No schema change and no new environment variable: no <code>pnpm db:push</code> is needed.
+      </>
+    ),
+    icon: <ShieldCheck className="w-5 h-5 text-cw-terracotta" />,
+    features: [
+      'Login, sign-up, password reset, magic link, checkout, the storefront chat, reviews, the contact form, the voice shop, the optional Upstash limit and the public agent API count an IPv6 client by its /64 — the block one connection is handed — instead of by each address (CW-2026-024, low). Visitors who share one /64 now share a limit.',
+      'If a Stripe key saved in /admin/integrations could not be decrypted, the shop charged with the key from its environment, which may be a test key or another account. Stripe is now reported as unavailable, checkout refuses the order, and the server log names the key. Save the keys again to fix it.',
+      'An agent (ACP) checkout checks its discount code again before it charges: a code that expired, was switched off or ran out of uses after the session was priced is refused, and several sessions together can no longer pass a code’s usage limit.',
+      'Signing in with a guest cart no longer merges a line past the 999 limit, a GDPR erasure logs a salted hash instead of the erased address, each API key has its own customer-lookup limit, and the voice shop fetches its one-use token only after the microphone is allowed.',
+      'pnpm woo:import no longer creates a product priced 0 and never rounds a price: it holds the product back and says why. The groundwork for importing products with variants is in; variants are not imported yet.',
+    ],
+  },
+  {
     engine: 'v0.71.0',
     date: 'December 2026',
     title: 'One order limit for the chat, the voice shop and checkout, and voice sessions that last as long as you set',
