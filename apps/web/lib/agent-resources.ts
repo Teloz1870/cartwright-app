@@ -95,9 +95,9 @@ export const AGENT_RESOURCES: AgentResource[] = [
   },
   {
     path: '/static.json',
-    title: 'Search index',
+    title: 'Documentation as JSON',
     description:
-      'The pre-built documentation search index, if you would rather query locally than crawl.',
+      'Every documentation page as one JSON array, if you would rather index it locally than crawl.',
     contentType: 'application/json',
   },
 ];
@@ -138,7 +138,8 @@ export function recoveryMarkdown(requestedPath: string): string {
     '',
     '## Search',
     '',
-    `- Full-text search index: [${SITE_URL}/static.json](${SITE_URL}/static.json)`,
+    `- Full-text search: \`${SITE_URL}/api/search?query=<words>\``,
+    `- Every page as JSON: [${SITE_URL}/static.json](${SITE_URL}/static.json)`,
     '',
     'Every page under `/docs` also answers `Accept: text/markdown`, or you can',
     'append `.md` to its path.',
