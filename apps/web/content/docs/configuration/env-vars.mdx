@@ -53,7 +53,7 @@ There is no `SKIP_ENV_VALIDATION` variable in the current source. Cartwright rea
 
 ## DB-first vs env
 
-Stripe, Resend, Anthropic, and Gemini keys can be stored encrypted in the `IntegrationSettings` database row via `/admin/integrations`. The lookup order is: DB value → env var fallback → feature disabled. If both are set, the DB value wins.
+Stripe, Resend, Anthropic, and Gemini keys can be stored encrypted in the `IntegrationSettings` database row via `/admin/integrations`. The lookup order is: DB value → env var fallback → feature disabled. If both are set, the DB value wins, and a saved Stripe key that cannot be decrypted does not fall back (from v0.72.0).
 
 <Callout type="info">
 `UNSPLASH_ACCESS_KEY` and `CRON_SECRET` are env-only — there is no admin UI for them.

@@ -23,7 +23,7 @@ const IP = 'per client IP';
 const SHARED = 'one bucket for the whole shop';
 const CONFIRM_OWNER = 'per cart cookie in the storefront, per admin account in the admin';
 
-const ENGINE_V0_71_0: Record<string, Row> = {
+const ENGINE_V0_72_0: Record<string, Row> = {
   // proxy.ts:52-61 (slidingWindow), :78-80 (trustedClientIp), :366 + :409 (oauth / api buckets)
   'Global limiter: every `/api` path `proxy.ts` sees, and `/oauth/*` in a bucket of its own': {
     size: '20 requests per 10 seconds (sliding window)', vercel: IP, trusted: IP, untrusted: SHARED,
@@ -103,10 +103,10 @@ const ENGINE_V0_71_0: Record<string, Row> = {
   'Tool calls the storefront AI chat makes for one message': {
     size: '20 per message', vercel: 'per message', trusted: 'per message', untrusted: 'per message',
   },
-  // lib/tools/customer.ts:231-243, :495-498, :562-565
-  'Customer lookups the storefront AI chat makes (`customer.lookup_by_email`, `customer.lookup_by_phone`)': {
-    size: '5 per chat session',
-    vercel: 'per chat session', trusted: 'per chat session', untrusted: 'per chat session',
+  // lib/tools/customer.ts: bumpLookupCount(ctx.actor); the storefront chat has not had these tools since CW-2026-013
+  'Customer lookups by an API key (`customer.lookup_by_email`, `customer.lookup_by_phone`)': {
+    size: '5 per API key for both tools together, until the server instance restarts',
+    vercel: 'per API key', trusted: 'per API key', untrusted: 'per API key',
   },
   // lib/rate-limit.ts:229-232; app/api/live/token/route.ts:50, :86
   'Voice shop session start (`/api/live/token`)': {
@@ -359,12 +359,12 @@ describe('the rate-limit page is one table of the engine limits', () => {
   });
 
   it('lists every engine limit, and nothing the engine does not have', () => {
-    expect(table.rows.map((r) => r[0]).sort()).toEqual(Object.keys(ENGINE_V0_71_0).sort());
+    expect(table.rows.map((r) => r[0]).sort()).toEqual(Object.keys(ENGINE_V0_72_0).sort());
   });
 
   it("gives each limit the engine's size and keying", () => {
     for (const [name, size, countedIn, vercel, trusted, untrusted] of table.rows) {
-      const engine = ENGINE_V0_71_0[name];
+      const engine = ENGINE_V0_72_0[name];
       const pinned = engine?.countedIn === undefined ? {} : { countedIn };
       expect({ name, size, ...pinned, vercel, trusted, untrusted }).toEqual({ name, ...engine });
     }
@@ -372,7 +372,7 @@ describe('the rate-limit page is one table of the engine limits', () => {
 
   it('names each size exactly as many times on the page as there are rows with it', () => {
     const rowsWith = new Map<string, number>();
-    for (const { size } of Object.values(ENGINE_V0_71_0)) {
+    for (const { size } of Object.values(ENGINE_V0_72_0)) {
       rowsWith.set(size, (rowsWith.get(size) ?? 0) + 1);
     }
     for (const [size, rows] of rowsWith) {
@@ -438,7 +438,7 @@ describe('the rate-limit page is one table of the engine limits', () => {
     const changedIn = lines.indexOf('## Changed in');
     expect(changedIn).toBeGreaterThan(table.end);
     const before = lines.slice(0, changedIn).join('\n');
-    expect(before.match(new RegExp(VERSION, 'g'))).toEqual(['v0.71.0']);
+    expect(before.match(new RegExp(VERSION, 'g'))).toEqual(['v0.72.0']);
     expect(page).not.toMatch(/release after/i);
   });
 

@@ -7,7 +7,7 @@ Cartwright integrates Stripe via the Payment Element on `/checkout`, a webhook h
 
 ## DB-first key strategy
 
-Stripe secrets are stored AES-256-GCM-encrypted in `IntegrationSettings` (Prisma). The runtime looks there first and falls back to `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET` env vars.
+Stripe secrets are stored AES-256-GCM-encrypted in `IntegrationSettings` (Prisma). The runtime looks there first and falls back to `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET` env vars when none is saved. From v0.72.0 a saved key that cannot be decrypted is not replaced by its env var: checkout refuses the order until the key is saved again.
 
 The benefit: rotating keys, switching between test and live mode, and onboarding a new admin do not require an env update + redeploy. The admin UI is the source of truth.
 

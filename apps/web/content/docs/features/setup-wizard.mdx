@@ -40,7 +40,7 @@ export async function isSetupComplete(): Promise<boolean> {
 
 Traditional Next.js starters expect you to edit `.env`. That works for solo developers; it breaks for non-technical shop owners and for teams that share environments.
 
-Cartwright's choice: secrets live in `IntegrationSettings`, encrypted at rest with `SECRET_ENCRYPTION_KEY` (the only env var that has to exist before setup). `getAnthropicApiKey()`, `getStripeKey()`, etc., all read DB first and fall back to env only for local dev convenience.
+Cartwright's choice: secrets live in `IntegrationSettings`, encrypted at rest with a key derived from `AUTH_SECRET`, which has to exist before setup. `getAnthropicApiKey()`, `getStripeKeys()`, etc., all read DB first and fall back to the env var when no key is saved. From v0.72.0 a saved Stripe key that cannot be decrypted (after `AUTH_SECRET` changed, say) no longer falls back: Stripe is unavailable and checkout refuses the order until the key is saved again.
 
 Consequence: the wizard can fully configure a shop from a browser. No SSH, no Vercel dashboard, no env-pull. The owner pastes their Stripe key in, hits save, the next checkout works.
 
@@ -48,7 +48,7 @@ Consequence: the wizard can fully configure a shop from a browser. No SSH, no Ve
 
 Two things stay in the developer's lap:
 
-- **`SECRET_ENCRYPTION_KEY` itself.** This is the seed that decrypts everything else. The CLI scaffolds it into Vercel via `vercel env pull` during `create-cartwright`. The wizard cannot change it — rotating would invalidate every stored secret.
+- **`AUTH_SECRET` itself.** The key that decrypts everything else is derived from it. `create-cartwright` writes one for local use; where you deploy, you set it as an environment variable. The wizard cannot change it — rotating would invalidate every stored secret.
 - **Domain pointing.** The wizard can hint, but DNS records, custom domain registration on Vercel, and `NEXTAUTH_URL` updates remain manual. The roadmap calls this out as Phase 10 of the Master Plan.
 
 ## API keys go through validation
