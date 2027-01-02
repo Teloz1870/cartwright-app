@@ -1,5 +1,11 @@
 # create-cartwright
 
+## 2.9.26
+
+### Patch Changes
+
+- 70fa271: Bump default template ref to v0.72.0 (was v0.71.0).
+
 ## 2.9.25
 
 ### Patch Changes
